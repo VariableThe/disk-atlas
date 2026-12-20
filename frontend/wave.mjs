@@ -2,7 +2,7 @@
 const bayer = [
   0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5,
 ];
-const CELL = 5;
+const CELL = 6;
 const RATE = 1000 / 24;
 
 export function atlasWave(canvas) {
@@ -22,14 +22,14 @@ export function atlasWave(canvas) {
       const v=y/h;
       for (let x=0; x<w; x++) {
         const u=x/w;
-        const crest=.55+Math.sin(u*10-seed)*.2+Math.sin(u*4+seed*.65)*.12;
-        const top=.34+Math.sin(u*8.8+seed*.75)*.16;
-        const bottom=.77+Math.sin(u*7.5-seed*.9)*.15;
-        const weave =
-          Math.max(0,1-Math.abs(v-crest)*7) * .83 +
-          Math.max(0,1-Math.abs(v-top)*12) * .33 +
-          Math.max(0,1-Math.abs(v-bottom)*9) * .38;
-        const amplitude=weave*(.35+.65*u);
+        const crest=.57+Math.sin(u*9.5-seed)*.24+Math.sin(u*4+seed*.65)*.10;
+        const top=.31+Math.sin(u*8.8+seed*.75)*.19;
+        const bottom=.79+Math.sin(u*7.5-seed*.9)*.16;
+        const core=Math.max(0,1-Math.abs(v-crest)*7.3);
+        const ridge=Math.max(0,1-Math.abs(v-top)*9.0);
+        const echo=Math.max(0,1-Math.abs(v-bottom)*9.7);
+        const weave = core*.96 + ridge*.62 + echo*.47;
+        const amplitude=weave*(.32+.76*u);
         const threshold=(bayer[(x%4)+(y%4)*4]+.5)/16;
         if (amplitude < threshold) continue;
         const i=(y*w+x)*4;
@@ -37,7 +37,7 @@ export function atlasWave(canvas) {
         pixels.data[i] = 37 + 24*highlight;
         pixels.data[i+1] = 97 + 27*highlight;
         pixels.data[i+2] = 251;
-        pixels.data[i+3] = 68 + 178*Math.min(amplitude,1);
+        pixels.data[i+3] = 90 + 155*Math.min(amplitude,1);
       }
     }
     ctx.putImageData(pixels,0,0);

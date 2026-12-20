@@ -7,24 +7,27 @@ import { atlasWave } from './wave.mjs';
 const $ = id => document.getElementById(id);
 const invoke = window.__TAURI__?.core?.invoke;
 const native = typeof invoke === 'function';
+const isMac = /Mac/.test(navigator.platform || navigator.userAgent);
+$('device-label').textContent = isMac ? 'Scan this Mac' : 'Scan this device';
 const svgNS = 'http://www.w3.org/2000/svg';
 const views = {
-  atlas: ['01 / EXPLORE', 'Disk map', 'Follow the biggest shapes into your folders.'],
-  largest: ['02 / INVESTIGATE', 'Largest files', 'See the biggest space users first.'],
-  copies: ['03 / INVESTIGATE', 'Possible copies', 'Files with the same logical size, grouped for your review.'],
-  age: ['04 / INVESTIGATE', 'File age', 'Group files by when they were last modified.'],
-  search: ['05 / FIND', 'Search', 'Search file names and paths in the current scan.'],
-  review: ['06 / REVIEW', 'Review list', 'Keep track of files and folders to inspect. Nothing is deleted.'],
-  mounts: ['07 / DEVICES', 'Tailscale mounts', 'Scan a remote share that your computer has already mounted.'],
+  atlas: ['Disk map', 'Follow the biggest shapes into your folders.'],
+  largest: ['Largest files', 'See the biggest space users first.'],
+  copies: ['Possible copies', 'Files with the same logical size, grouped for your review.'],
+  age: ['File age', 'Group files by when they were last modified.'],
+  search: ['Search', 'Search file names and paths in the current scan.'],
+  review: ['Review list', 'Keep track of files and folders to inspect. Nothing is deleted.'],
+  mounts: ['Tailscale mounts', 'Scan a remote share that your computer has already mounted.'],
 };
 const chartModes = ['Treemap', 'Sunburst', 'Icicle', 'Bars', 'Table'];
-const colors = ['#2054d8', '#325ec4', '#4c48bd', '#176780', '#6b459f', '#3066a9', '#454689', '#1a7795'];
+const colors = ['#1d46b6', '#294b86', '#424d83', '#205165', '#4f416d', '#305d9b', '#3a4260', '#315664'];
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 let motionOff = reduced.matches;
 let index = null, demo = false, busy = false, canRescan = false;
 let view = 'atlas', chart = 'Treemap', metric = 'allocated', folder = 0, selected = null;
 let staged = [], pageSize = 100, query = '', minSize = 0, age = 'all', savedMounts = [];
 let notice = null;
+const selectionPanel = $('selection');
 
 function el(tag, className, text) {
   const node = document.createElement(tag);
@@ -56,7 +59,7 @@ function updateMotion() {
   $('motion').setAttribute('aria-pressed',String(!inactive));
   $('motion').disabled=disabled;
   $('motion').title=disabled?'Your operating system requests reduced motion':'Toggle decorative wave motion';
-  setWave(!inactive);
+  setWave(!inactive && !index);
 }
 const setWave=atlasWave($('wave'));
 reduced.addEventListener?.('change',updateMotion);
@@ -87,13 +90,19 @@ function snapshotStatus() {
   const s=index.snapshot;
   const notes=s.errors+s.skipped;
   if (demo) { setStatus('Demo disk','Sample data only. No part of your filesystem was opened.'); return; }
-  if (!notes && s.completion==='complete') { setStatus('',''); return; }
+  const scope = s.scope==='device'
+    ? s.startup_data ? 'Startup system and Mac Data volume' : 'Startup root filesystem only'
+    : 'Selected folder and its filesystem';
+  const coverage = scope+'. '+readableCount(s.examined ?? index.nodes.length)+' entries examined.';
+  const notesText = notes ? ' '+readableCount(notes)+' skipped or unreadable.' : '';
+  const rollupText = s.unindexed ? ' '+readableCount(s.unindexed)+' entries counted in totals but not listed individually.' : '';
   const labels={
-    partial:'Partial scan',cancelled:'Scan cancelled',entry_limit:'Scan reached the entry limit',complete:'Some entries were skipped',
+    partial:'Partial scan',cancelled:'Scan cancelled',safety_limit:'Scan reached a safety limit',
+    complete:s.unindexed?'Scan complete · compact index':'Scan complete',
   };
-  const count = notes ? readableCount(notes) + ' skipped or unreadable. ' : '';
-  const suffix = s.completion==='entry_limit' ? 'Select a smaller folder to see the rest.' : 'Totals cover only the entries shown.';
-  setStatus(labels[s.completion] || 'Scan notes',count+suffix,'warn',{warnings:s.warnings?.length>0});
+  const heading=labels[s.completion]||'Scan notes';
+  const detail=s.completion==='safety_limit'?' Choose a smaller starting folder for full coverage.':'';
+  setStatus(heading,coverage+notesText+rollupText+detail,s.completion!=='complete'||s.errors?'warn':'',{warnings:s.warnings?.length>0});
   for(const item of s.warnings??[]){
     $('errors').append(el('p','',item.reason+' · '+filePath(index,item.node)));
   }
@@ -103,11 +112,18 @@ function setData(snapshot, isDemo=false) {
   index=createIndex(snapshot);
   demo=isDemo; folder=0; selected=null; staged=[]; pageSize=100; age='all';
   view='atlas'; notice=null;
-  render(); snapshotStatus();
+  render(); snapshotStatus(); updateMotion();
 }
 function refreshTop() {
+  const hero=$('hero');
+  hero.classList.toggle('has-map',!!index);
+  const title=$('hero-title');
+  title.textContent=busy?'Scanning storage…':index?(demo?'Demo disk':index.snapshot.scope==='device'?'Startup disk':index.nodes[0].name):'Scan your disk.';
+  title.title=index?.snapshot.root??'';
   const mode=$('mode');
   mode.childNodes[1].textContent=demo?' Demo data':native?' Read-only':' Browser preview';
+  $('device').disabled=busy||!native;
+  $('device').title=native?'Scan the startup root without a folder picker':'Install the desktop app to scan this device';
   $('choose').disabled=busy||!native;
   $('choose').title=native?'':'Install the desktop app to scan a real folder';
   $('demo').disabled=busy;
@@ -120,7 +136,11 @@ function refreshTop() {
   source.append(el('strong','',name),el('span','',index?index.snapshot.root:native?'Pick a local folder':'Demo available'));
   if(index) source.title=index.snapshot.root;
   $('scan-source').append(el('i','','▰'),source);
-  $('file-foot').textContent=index?(demo?'SYNTHETIC DATA':('SCAN / '+readableCount(index.nodes.length)+' ENTRIES')):'NO DATA LEAVES THIS APP';
+  $('file-foot').textContent=index?(demo?'SYNTHETIC DATA':('SCAN / '+readableCount(index.snapshot.examined ?? index.nodes.length)+' EXAMINED')):'NO DATA LEAVES THIS APP';
+  if(busy) $('scope-hint').textContent='Reading filesystem metadata only.';
+  else if(index) $('scope-hint').textContent=demo?'Sample data, not your files':index.snapshot.scope==='device'?(index.snapshot.startup_data?'/ and Mac Data':'/ only') : index.snapshot.root;
+  else if(native) $('scope-hint').textContent=isMac?'Starts at / and includes the local Mac Data volume when available.':'Starts at / on the startup filesystem. Other mounted volumes are excluded.';
+  else $('scope-hint').textContent='Use the desktop app to scan your own files.';
 }
 function renderSummary() {
   $('summary').hidden=!index;
@@ -128,10 +148,10 @@ function renderSummary() {
   if(!index) return;
   const root=index.nodes[0],s=index.snapshot;
   for(const [label,value,foot] of [
-    ['ON DISK',bytes(root.allocated),'Allocated filesystem blocks'],
-    ['LOGICAL SIZE',bytes(root.logical),'File sizes, without linked aliases'],
-    ['FILES',readableCount(s.files),'In the selected scope'],
-    ['FOLDERS',readableCount(s.folders),'Including the scan root'],
+    ['On disk',bytes(root.allocated),'Allocated filesystem blocks'],
+    ['File sizes',bytes(root.logical),'File sizes, without linked aliases'],
+    ['Files',readableCount(s.files),'In the selected scope'],
+    ['Folders',readableCount(s.folders),s.unindexed?readableCount(s.unindexed)+' details rolled up':'Including the scan root'],
   ]){
     const stat=el('div','stat');
     stat.append(el('small','',label),el('strong','',value),el('span','',foot));
@@ -156,15 +176,16 @@ function segment(group, options, picked, onPick) {
 }
 function render() {
   refreshTop(); renderSummary();
+  $('content').hidden=!index && view==='atlas';
   document.querySelectorAll('#nav [data-view]').forEach(button=>{
     if(button.dataset.view===view) button.setAttribute('aria-current','page');
     else button.removeAttribute('aria-current');
   });
-  const [id,title,description]=views[view];
-  $('view-overline').textContent=id;
+  const [title,description]=views[view];
   $('view-title').textContent=title;
   $('view-description').textContent=description;
   const body=$('view-body'), controls=$('view-controls');
+  $('selection-fallback').append(selectionPanel);
   body.replaceChildren(); controls.replaceChildren();
   if(view==='mounts'){
     renderMounts(body);
@@ -182,6 +203,9 @@ function render() {
         metric=m; render();
         controls.querySelector('[aria-label="Size measurement"] [aria-pressed="true"]')?.focus();
       }));
+    }
+    if(index.snapshot.unindexed && ['largest','search','copies','age'].includes(view)){
+      body.append(el('p','notice',readableCount(index.snapshot.unindexed)+' entries were counted in disk totals but not indexed by name. This view shows indexed files only.'));
     }
     if(view==='atlas') renderAtlas(body);
     if(view==='largest'||view==='search') renderSearch(body);
@@ -257,6 +281,12 @@ function rows(ids, options={}) {
 function renderAtlas(body){
   renderCrumbs(body);
   const ids=[...index.children[folder]].sort((a,b)=>index.nodes[b][metric]-index.nodes[a][metric]||a-b);
+  const rollup=index.nodes[folder].rollup;
+  if(rollup?.entries){
+    const note=el('div','rollup-note');
+    note.append(el('strong','','Unindexed entries'),el('span','',readableCount(rollup.entries)+' entries · '+bytes(rollup.allocated)+' on disk · '+bytes(rollup.logical)+' logical'));
+    body.append(note);
+  }
   if(chart==='Table'){
     body.append(rows(ids,{paths:true})); return;
   }
@@ -264,13 +294,16 @@ function renderAtlas(body){
   const items=chartItems(index,folder,metric);
   const renderChart={Treemap:treemap,Sunburst:sunburst,Icicle:icicle,Bars:bars}[chart];
   canvas.append(items.length?renderChart(items):empty('No blocks to show','Use the table to inspect empty files and skipped entries.'));
-  if(items.some(item=>item.id==null)) canvas.append(el('p','chart-note','Small entries share one group. The table lists each item.'));
-  region.append(canvas,rows(ids,{compact:true,title:'FOLDER CONTENTS'}));
+  if(items.some(item=>item.id==null)) canvas.append(el('p','chart-note','Muted regions group smaller items or entries without individual details.'));
+  const side=el('div','atlas-side');
+  side.append(rows(ids,{compact:true,title:'Folder contents'}),selectionPanel);
+  region.append(canvas,side);
   body.append(region);
 }
 function tile(item, i, color=colors[i%colors.length]){
   const button=btn('',()=>{ if(item.id!=null) chooseNode(item.id,true); },'tile');
   button.disabled=item.id==null;
+  if(item.id==null) button.classList.add('tile-summary');
   button.style.backgroundColor=color;
   const label=item.name+', '+bytes(item.value);
   button.title=label;
@@ -434,11 +467,19 @@ function renderReview(body){
   body.append(filters,rows(staged,{paths:true}));
 }
 function renderSelection(focus=false){
-  const panel=$('selection');
+  const panel=selectionPanel;
   const n=selected!=null&&index?.nodes[selected];
   panel.hidden=!n;
   panel.replaceChildren();
-  if(!n)return;
+  if(!n){
+    if(panel.parentElement?.classList.contains('atlas-side')){
+      panel.hidden=false;
+      const hint=el('div','selection-placeholder');
+      hint.append(el('strong','','Item details'),el('p','','Select a file to inspect its size and path.'));
+      panel.append(hint);
+    }
+    return;
+  }
   const item=el('div');
   item.append(el('h3','',n.name),el('p','',filePath(index,selected)));
   item.append(el('p','',n.kind==='skipped'?'Not scanned':(bytes(n.allocated)+' on disk · '+bytes(n.logical)+' logical'+(n.incomplete?' · incomplete':''))));
@@ -498,7 +539,8 @@ function renderMounts(body){
 async function start(command, args={}){
   if(!native||busy)return;
   busy=true;notice=null;refreshTop();if(view==='mounts')render();
-  setStatus('Opening scanner','Choose a location in the desktop folder picker.','busy');
+  const isPicker=command==='choose_scan_root';
+  setStatus(isPicker?'Opening folder picker':'Starting scan',isPicker?'Select a folder in the native picker.':command==='scan_this_device'?'Reading the startup root. No administrator access is requested.':'Reading the previously selected location.','busy');
   try{
     await invoke(command,args);
     await poll();
@@ -517,6 +559,8 @@ async function poll(){
       setStatus(message.cancelling?'Stopping scan…':'Scanning…',readableCount(message.visited)+' entries examined','busy',{cancel:true,cancelling:message.cancelling});
       break;
     case 'ready':
+      setStatus('Building disk map','Preparing the retained folder and file details.','busy');
+      await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
       canRescan=true;finish();setData(message.snapshot);await refreshMounts();return;
     case 'error':
       finish();notice={title:'Scan could not finish',description:message.message};snapshotStatus();return;
@@ -530,6 +574,7 @@ async function poll(){
     finish();notice={title:'Scanner stopped responding',description:String(error)};snapshotStatus();
   }),240);
 }
+$('device').addEventListener('click',()=>start('scan_this_device'));
 $('choose').addEventListener('click',()=>start('choose_scan_root',{asMount:false}));
 $('rescan').addEventListener('click',()=>start('rescan_root'));
 $('demo').addEventListener('click',()=>setData(sampleSnapshot(),true));

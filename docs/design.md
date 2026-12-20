@@ -1,6 +1,8 @@
 # Visual and technical design
 
-The indigo workspace uses a single bright brand ink, `#2561FB`. A low-resolution Canvas backing store makes the original wave draw in 5 CSS px squares. It uses an ordered dither threshold, runs at no more than 24 FPS and stops when hidden. It honors the user's reduced-motion system setting and the top-bar motion toggle. Only the hero animates; maps, controls and labels stay crisp.
+Disk Atlas should feel like a filesystem instrument, not a marketing page. The startup view pairs a direct scan action with a cobalt pixel wave. The loaded workspace uses graphite (`#0D1016`, `#131820`) and one bright brand ink (`#2561FB`): a compact navigation rail, a strip of real totals, and a single wide map alongside its rows and selection. System UI type is used for labels; tabular monospace distinguishes byte counts and paths. No decorative statistics or step numbers.
+
+A low-resolution Canvas makes the original wave draw in 6 CSS px squares. It runs at a 24 FPS cap, honors reduced motion and becomes a static detail in the toolbar once a map is shown. No other ambient animation is required. [Frontend Design](https://github.com/anthropics/skills/tree/main/skills/frontend-design) provided a review rubric, not code or assets.
 
 [Linux Disk Atlas](https://github.com/mikeholp87/disk-atlas), [GNOME Disk Usage Analyzer](https://apps.gnome.org/Baobab/) and [DaisyDisk](https://daisydiskapp.com/guide/) informed the choice of familiar features. No code or assets from them were copied.
 
@@ -12,4 +14,6 @@ For a separately licensed local React build, keep the rest of the UI unchanged a
 
 ## Data model
 
-The scanner works only from a native picker selection. It opens directory entries relative to capability handles and deduplicates by device and inode. Scan nodes form a parent-indexed array so the front end can sum subtrees and reconstruct paths without sending full strings for every node. An entry and depth limit bounds memory and open handles. Automatic storage recovery recommendations and content-based duplicate verification are intentionally not included.
+The scanner accepts a native picker selection or the fixed startup root. It opens directory entries relative to capability handles and deduplicates by device and inode. When scanning the startup root on macOS it checks the opened standard Data directory with fstatfs before accepting it as the only additional local APFS volume. [Apple describes startup volume groups](https://support.apple.com/en-ie/guide/disk-utility/dskua9e6a110/mac) and [firmlinks](https://developer.apple.com/documentation/system/fileflags/firmlink).
+
+The bounded parent-indexed detail index preserves up to 340,000 named records and 24 MiB of name text, with space reserved for shallow folders. Hitting an index budget does not stop filesystem traversal. Omitted metadata contributes a count and a byte rollup to the closest indexed ancestor; it never appears as a known file, duplicate candidate, date, or list row. A separate finite guard bounds remembered directory and hard-link identities; crossing it ends with marked partial totals. The depth limit bounds open handles. The GUI polls progress on a worker and can request cancellation while scanning. Automatic storage recovery recommendations and content-based duplicate verification are intentionally not included.

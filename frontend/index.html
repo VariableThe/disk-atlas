@@ -12,13 +12,13 @@
 <body>
   <header class="topbar">
     <a class="skip-link" href="#main">Skip to content</a>
-    <div class="brand"><img src="./atlas.svg" aria-hidden="true" alt="" width="39" height="39"><div><strong>Disk Atlas</strong><span>STORAGE EXPLORER</span></div></div>
+    <div class="brand"><img src="./atlas.svg" aria-hidden="true" alt="" width="28" height="28"><strong>Disk Atlas</strong></div>
     <div class="top-right"><button id="motion" type="button" class="quiet motion">Motion on</button><span id="mode" class="mode"><i></i> Read-only</span></div>
   </header>
   <div class="shell">
     <aside class="sidebar" aria-label="Explorer">
       <div class="side-main">
-        <div class="side-label">WORKSPACE</div>
+        <div class="side-label">Explore</div>
         <nav id="nav" aria-label="Views">
           <button class="nav-item" data-view="atlas" aria-current="page"><i>▦</i> Disk map</button>
           <button class="nav-item" data-view="largest"><i>▤</i> Largest files</button>
@@ -28,22 +28,25 @@
           <button class="nav-item" data-view="review"><i>☷</i> Review list <span id="review-count" class="count">0</span></button>
           <button class="nav-item" data-view="mounts"><i>◇</i> Tailscale mounts</button>
         </nav>
-        <div class="side-label side-session">SCAN</div>
+        <div class="side-label side-session">Scan location</div>
         <div id="scan-source" class="scan-source"><i>▰</i><div><strong>No scan yet</strong><span>Pick a local folder</span></div></div>
         <button id="rescan" class="quiet full-action" type="button" hidden>↻ Rescan folder</button>
       </div>
-      <div class="side-foot"><span class="pixel-mark" aria-hidden="true"></span><div><strong>Local by design</strong><span>No uploads. No deletions.</span></div></div>
     </aside>
 
     <main id="main" tabindex="-1">
       <section id="hero" class="hero" aria-labelledby="hero-title">
         <canvas id="wave" aria-hidden="true"></canvas><div class="hero-mask" aria-hidden="true"></div>
-        <div class="hero-inner"><p class="overline"><span></span> YOUR FILESYSTEM, IN FOCUS</p>
-          <h1 id="hero-title">Find your space.</h1>
-          <p id="hero-copy">See what takes up room, from the biggest folder to the smallest file.</p>
-          <div class="actions"><button id="choose" class="primary" type="button"><span aria-hidden="true">＋</span> Choose folder</button><button id="demo" class="quiet" type="button">Explore demo</button></div>
+        <div class="hero-inner">
+          <h1 id="hero-title">Scan your disk.</h1>
+          <p id="hero-copy">Open a folder or start at the startup root. Nothing is uploaded or deleted.</p>
+          <div class="actions">
+            <button id="device" class="primary device-action" type="button" aria-describedby="scope-hint"><span aria-hidden="true">▣</span><span id="device-label">Scan this device</span></button>
+            <button id="choose" class="quiet" type="button"><span aria-hidden="true">＋</span> Choose folder</button>
+            <button id="demo" class="text-action" type="button">Explore demo</button>
+          </div>
+          <p id="scope-hint" class="scope-hint">Starts at <code>/</code> with your existing permissions.</p>
         </div>
-        <span class="hero-index" aria-hidden="true">ATLAS / 01</span>
       </section>
 
       <div id="status" class="status" role="status" aria-live="polite" hidden>
@@ -56,12 +59,12 @@
 
       <section id="content" class="panel">
         <div class="panel-head">
-          <div><p id="view-overline" class="overline">01 / EXPLORE</p><h2 id="view-title">Disk map</h2><p id="view-description">See what's using space in this folder.</p></div>
+          <div><h2 id="view-title">Disk map</h2><p id="view-description">See what's using space in this folder.</p></div>
           <div id="view-controls" class="view-controls"></div>
         </div>
         <div id="view-body"></div>
       </section>
-      <aside id="selection" class="selection" aria-label="Selected item" hidden></aside>
+      <div id="selection-fallback"><aside id="selection" class="selection" aria-label="Selected item" hidden></aside></div>
       <footer><span><i></i> LOCAL &amp; READ-ONLY</span><span id="file-foot">NO DATA LEAVES THIS APP</span></footer>
     </main>
   </div>

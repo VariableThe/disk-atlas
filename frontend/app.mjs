@@ -61,6 +61,7 @@ function updateMotion() {
   $('motion').setAttribute('aria-pressed',String(!inactive));
   $('motion').disabled=disabled;
   $('motion').title=disabled?'Your operating system requests reduced motion':'Toggle decorative wave motion';
+  document.body.toggleAttribute("data-still",inactive);
   wave.setMotion(!inactive);
 }
 function waveZones(){
@@ -192,7 +193,7 @@ function segment(group, options, picked, onPick) {
   }
   return box;
 }
-function render() {
+function render(depthChange=null) {
   refreshTop(); renderSummary();
   $('content').hidden=!index && view==='atlas';
   document.querySelectorAll('#nav [data-view]').forEach(button=>{
@@ -245,7 +246,7 @@ function render() {
     if(index.snapshot.unindexed && ['largest','search','copies','age'].includes(view)){
       body.append(el('p','notice',readableCount(index.snapshot.unindexed)+' entries were counted in disk totals but not indexed by name. This view shows indexed files only.'));
     }
-    if(view==='atlas') renderAtlas(body);
+    if(view==='atlas') renderAtlas(body,depthChange);
     if(view==='largest'||view==='search') renderSearch(body);
     if(view==='copies') renderCopies(body);
     if(view==='age') renderAge(body);
@@ -255,7 +256,8 @@ function render() {
 }
 function focusCrumb(){ document.querySelector('.crumbs [aria-current]')?.focus(); }
 function drill(id, focus=false){
-  folder=id; selected=null; pageSize=100; render();
+  const depthChange=id===folder?null:branch(index,folder).includes(id)?'up':'down';
+  folder=id; selected=null; pageSize=100; render(depthChange);
   if(focus) focusCrumb();
 }
 function chooseNode(id, focus=false){
@@ -336,7 +338,7 @@ function rows(ids, options={}) {
   }
   return pane;
 }
-function renderAtlas(body){
+function renderAtlas(body,depthChange){
   renderCrumbs(body);
   const ids=[...index.children[folder]].sort((a,b)=>index.nodes[b][metric]-index.nodes[a][metric]||a-b);
   const rollup=index.nodes[folder].rollup;
@@ -356,7 +358,7 @@ function renderAtlas(body){
   focus.append(el('h3','','Contents'),el('p','',readableCount(ids.length)+' indexed '+(ids.length===1?'item':'items')));
   side.append(focus);
   if(chart==='Rings'&&hasRingValues){
-    const orbit=rings();
+    const orbit=rings(depthChange);
     canvas.classList.add('chart-plate');
     canvas.append(orbit.node);
     side.append(rows(ids,{compact:true,title:'Name',legend:true,colors:orbit.colors,total:index.nodes[folder][metric],preview:orbit.preview}));
@@ -442,9 +444,10 @@ function interactiveSVG(node, label, action){
   node.addEventListener('click',action);
   node.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();action();}});
 }
-function rings(){
+function rings(depthChange){
   const layout=orbitLayout(index,folder,metric,ringLevels);
   const frame=el('div','orbit-frame');
+  if(depthChange)frame.dataset.depthChange=depthChange;
   const graph=svgDesc(orbitScene(layout));
   graph.classList.add('orbit-svg');
   const caption=el('div','orbit-readout');

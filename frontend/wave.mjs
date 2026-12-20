@@ -47,7 +47,10 @@ export function wavePixels(grid,phase=.85,quiet=null,out=new Uint8ClampedArray(g
     const lead=.73-.43*u+Math.sin(u*8+.45-phase)*.14+Math.sin(u*18+.4+phase*.53)*.043;
     const fork=lead+.215+Math.sin(u*13+1.5-phase*.42)*.062;
     const curl=lead-.32+Math.sin(u*9-1.4+phase*.67)*.11;
-    const high=.16+Math.sin(u*8+1.8-phase*.4)*.074;
+    // Bring a thinner, quieter crest above the main plot. Per-control
+    // attenuation still sets how much reaches the foreground text.
+    const high=.118+Math.sin(u*8.3+1.7-phase*.4)*.060+Math.sin(u*17-phase*.31)*.017;
+    const crest=.79+.055*Math.sin(u*8.3+1.7+phase*.22);
     const wake=.86+Math.sin(u*10+phase*.8)*.078;
     for(let y=0;y<h;y++){
       const v=(y+.5)/h;
@@ -56,7 +59,7 @@ export function wavePixels(grid,phase=.85,quiet=null,out=new Uint8ClampedArray(g
         .965*smooth(1-Math.abs(v-lead)/.218),
         .71*smooth(1-Math.abs(v-fork)/.164),
         .65*smooth(1-Math.abs(v-curl)/.143),
-        .42*smooth(1-Math.abs(v-high)/.091),
+        crest*smooth(1-Math.abs(v-high)/.101),
         .48*smooth(1-Math.abs(v-wake)/.116),
       );
       const threshold=(BAYER[(x&3)+(y&3)*4]+.5)/16;

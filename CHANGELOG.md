@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.4
+
+- Add a live custom accent editor with a hue wheel, HSV, RGB and hex values, plus the system color picker and an eyedropper where supported.
+- Keep exact chosen colors in local settings while automatically adjusting text contrast for dark and light accents.
+
 ## 0.4.3
 
 - Place the native macOS traffic lights inside the dark app header; Linux keeps its existing title bar.

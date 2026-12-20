@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
-import { DEFAULT_PREFS, PALETTES, PREF_KEY, readPreferences, savePreferences, validatePreferences } from '../frontend/preferences.mjs';
+import { DEFAULT_PREFS, PALETTES, PREF_KEY, paletteFor, readPreferences, savePreferences, validatePreferences } from '../frontend/preferences.mjs';
+import { contrastInk, contrastRatio, hexToRgb, hsvToRgb, hueAt, inputNumber, normalizeHex, rgbToHex, rgbToHsv } from '../frontend/color.mjs';
 import { orbitDemo, orbitLayout, orbitScene, sectorPath, PLATE } from '../frontend/orbit.mjs';
 import { waveGrid, quietWaveMask, wavePixels, rasterizeWave, WAVE_SUBPIXELS } from '../frontend/wave.mjs';
 import {
@@ -120,7 +121,7 @@ test('orbital preview preserves angles and contains five real hierarchy levels',
 test('preferences accept only known display choices, survive reload, and fail quietly when storage is blocked', () => {
   const map=new Map();
   const storage={getItem:key=>map.get(key)??null,setItem:(key,value)=>map.set(key,value)};
-  const full={accent:'teal',texture:'soft',motion:'paused',map:'Treemap',metric:'logical'};
+  const full={accent:'teal',texture:'soft',motion:'paused',map:'Treemap',metric:'logical',customAccent:null};
   assert.deepEqual(readPreferences(storage),DEFAULT_PREFS);
   assert.equal(savePreferences({...full,path:'/ignored',newField:true},storage),true);
   assert.deepEqual(JSON.parse(map.get(PREF_KEY)),full);
@@ -133,6 +134,57 @@ test('preferences accept only known display choices, survive reload, and fail qu
   assert.deepEqual(readPreferences(denied),DEFAULT_PREFS);
   assert.equal(savePreferences(full,denied),false);
   assert.deepEqual(validatePreferences({accent:'red; background: url(https://invalid.example)',map:'Icicle'}),{...DEFAULT_PREFS,map:'Icicle'});
+});
+
+test('hex/RGB/HSV agree across sRGB and validate partial or out-of-range entries', () => {
+  assert.equal(normalizeHex(' 00aF31 '),'#00AF31');
+  for(const bad of [null,'#abc','#ABCDEF55','<bad>','rgb(1,2,3)','red; url(none)'])assert.equal(normalizeHex(bad),null);
+  assert.equal(inputNumber('',0,255,true),null);
+  assert.equal(inputNumber('256',0,255,true),null);
+  assert.equal(inputNumber('4.5',0,255,true),null);
+  assert.equal(inputNumber('0xff',0,255,true),null);
+  assert.equal(inputNumber('39.5',0,100),39.5);
+  assert.deepEqual(hsvToRgb({h:0,s:100,v:100}),[255,0,0]);
+  assert.deepEqual(hsvToRgb({h:360,s:100,v:100}),[255,0,0]);
+  assert.deepEqual(hsvToRgb({h:180,s:100,v:50}),[0,128,128]);
+  assert.deepEqual(rgbToHsv([0,0,0],227),{h:227,s:0,v:0});
+  assert.deepEqual(rgbToHsv([255,255,255]),{h:0,s:0,v:100});
+  assert.equal(hueAt(0,-1),0);
+  assert.equal(hueAt(1,0),90);
+  assert.equal(hueAt(0,1),180);
+  assert.equal(hueAt(-1,0),270);
+  assert.equal(hueAt(0,0),null);
+  for(const r of [0,19,128,216,255])for(const g of [0,53,128,214,255])for(const b of [0,52,180,250,255]){
+    const rgb=[r,g,b];
+    assert.deepEqual(hsvToRgb(rgbToHsv(rgb)),rgb);
+    assert.equal(rgbToHex(hexToRgb(rgbToHex(rgb))),rgbToHex(rgb));
+  }
+});
+
+test('custom color is normalized and retained without replacing a preset or storing arbitrary fields', () => {
+  const exact=validatePreferences({accent:'custom',customAccent:'00af31',scannerScope:'not allowed'});
+  assert.deepEqual(exact,{...DEFAULT_PREFS,accent:'custom',customAccent:'#00AF31'});
+  const prep=validatePreferences({accent:'teal',customAccent:'00af31'});
+  assert.equal(prep.accent,'teal');
+  assert.equal(prep.customAccent,'#00AF31');
+  assert.equal(paletteFor(prep),PALETTES.teal);
+  assert.deepEqual(validatePreferences({accent:'custom',customAccent:'background-image'}),DEFAULT_PREFS);
+});
+
+test('arbitrary custom colors preserve exact saved hex but maintain readable foregrounds and distinguish focus', () => {
+  const matte=hexToRgb('#090A0D');
+  const rgb=v=>hexToRgb(v);
+  for(const value of ['#000000','#020205','#FFFFFF','#FEFCFF','#FF0000','#FFFF00','#250063','#00FF00','#808080']){
+    const prefs=validatePreferences({accent:'custom',customAccent:value});
+    const p=paletteFor(prefs);
+    assert.equal(prefs.customAccent,value);
+    assert(contrastRatio(rgb(p.accent),rgb(p.ink))>=4.5,value);
+    assert(contrastRatio(rgb(p.hover),rgb(p.ink))>=4.5,value);
+    assert(contrastRatio(rgb(p.accent),matte)>=3.5,value);
+    assert(contrastRatio(rgb(p.focus),matte)>=5.5,value);
+    assert(contrastRatio(rgb(p.value),matte)>=6.2,value);
+    assert(contrastRatio(rgb(value),rgb(contrastInk(rgb(value))))>=4.5,value);
+  }
 });
 
 test('the accent colors the lead ring branch and is also used by the original wave', () => {

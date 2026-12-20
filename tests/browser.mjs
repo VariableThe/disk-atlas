@@ -245,7 +245,7 @@ try{
   await settings.click();
   assert.equal(await dialog.getByLabel(/Motion/).inputValue(),'paused');
   const saved=await customize.evaluate(key=>JSON.parse(localStorage.getItem(key)),PREF_KEY);
-  assert.deepEqual(saved,{accent:'violet',texture:'flat',motion:'paused',map:'Bars',metric:'logical'});
+  assert.deepEqual(saved,{accent:'violet',texture:'flat',motion:'paused',map:'Bars',metric:'logical',customAccent:null});
   await dialog.getByRole('button',{name:'Reset to defaults',exact:true}).click();
   assert(await dialog.getByRole('radio',{name:'Cobalt',exact:true}).isChecked());
   await dialog.getByRole('button',{name:'Done',exact:true}).click();
@@ -253,6 +253,98 @@ try{
   assert(await customize.locator('#wave').isVisible());
   assert(await customize.getByRole('button',{name:'Motion off'}).isDisabled(),'system reduced motion still wins after reset');
   await customize.close();
+
+  const picker=await browser.newPage({viewport:{width:420,height:760},reducedMotion:'reduce'});
+  await picker.addInitScript(()=>Object.defineProperty(window,'EyeDropper',{value:undefined,configurable:true}));
+  await picker.goto(origin+'/?demo=1');
+  await picker.getByRole('button',{name:'Settings',exact:true}).click();
+  const pickerDialog=picker.getByRole('dialog',{name:'Settings',exact:true});
+  await pickerDialog.getByText('Custom',{exact:true}).click();
+  const hex=pickerDialog.getByRole('textbox',{name:'Hex',exact:true});
+  const hue=pickerDialog.getByRole('spinbutton',{name:'HSV hue'});
+  const value=pickerDialog.getByRole('spinbutton',{name:'HSV value'});
+  const nativeColor=pickerDialog.getByLabel('System color picker');
+  const red=pickerDialog.getByRole('spinbutton',{name:'RGB red'});
+  const wheel=pickerDialog.getByRole('slider',{name:'Hue wheel',exact:true});
+  assert(await pickerDialog.getByRole('button',{name:'Eyedropper',exact:true}).isDisabled());
+  assert(await pickerDialog.getByText(/Screen eyedropper unavailable here/).isVisible());
+  assert(await nativeColor.isVisible());
+  assert.equal(await hex.inputValue(),'#2561FB');
+  await hex.fill('#FFFF');
+  assert.equal(await hex.getAttribute('aria-invalid'),'true');
+  assert(await pickerDialog.getByText(/Enter six hex digits/).isVisible());
+  await hex.fill('#000000');
+  await hex.press('Enter');
+  assert(await pickerDialog.isVisible(),'editing hex must not submit the Settings dialog');
+  assert.equal(await value.inputValue(),'0');
+  await red.fill('256');
+  assert.equal(await red.getAttribute('aria-invalid'),'true');
+  assert.equal(await hex.inputValue(),'#000000');
+  await red.fill('255');
+  assert.equal(await hex.inputValue(),'#FF0000');
+  await wheel.press('ArrowRight');
+  assert.equal(await hue.inputValue(),'1');
+  assert.equal(await hex.inputValue(),'#FF0400');
+  const box=await wheel.boundingBox();
+  await wheel.click({position:{x:box.width/2,y:box.height-7}});
+  assert.equal(await hex.inputValue(),'#00FFFF');
+  assert.equal(await hue.inputValue(),'180');
+  await value.fill('50');
+  assert.equal(await hex.inputValue(),'#008080');
+  await nativeColor.fill('#ffffff');
+  assert.equal(await hex.inputValue(),'#FFFFFF');
+  await picker.waitForFunction(()=>getComputedStyle(document.documentElement).getPropertyValue('--primary-ink').trim()==='#000000');
+  assert(await picker.evaluate(()=>document.querySelector('#settings-dialog').scrollWidth<=document.querySelector('#settings-dialog').clientWidth));
+  if(process.env.SCREENSHOT_DIR)await picker.screenshot({path:process.env.SCREENSHOT_DIR+'/disk-atlas-custom-accent.png'});
+  await hex.fill('#FAKE');
+  await pickerDialog.getByRole('button',{name:'Done',exact:true}).click();
+  await pickerDialog.waitFor({state:'hidden'});
+  await picker.reload();
+  await picker.getByRole('button',{name:'Settings',exact:true}).click();
+  assert(await pickerDialog.getByRole('radio',{name:'Custom',exact:true}).isChecked());
+  assert.equal(await hex.inputValue(),'#FFFFFF');
+  await pickerDialog.getByText('Teal',{exact:true}).click();
+  await pickerDialog.getByText('Custom',{exact:true}).click();
+  assert.equal(await hex.inputValue(),'#FFFFFF');
+  await pickerDialog.getByRole('button',{name:'Reset to defaults',exact:true}).click();
+  assert(await pickerDialog.getByRole('radio',{name:'Cobalt',exact:true}).isChecked());
+  assert.equal(await hex.isVisible(),false);
+  assert.equal(await picker.evaluate(key=>JSON.parse(localStorage.getItem(key)).customAccent,PREF_KEY),null);
+  await picker.close();
+
+  const sampled=await browser.newPage({reducedMotion:'reduce'});
+  await sampled.addInitScript(()=>{
+    globalThis.sampleMode='ok';
+    globalThis.sampleCalls=0;
+    globalThis.EyeDropper=class {
+      async open({signal}){
+        if(!signal)throw new Error('expected an abort signal');
+        globalThis.sampleCalls++;
+        if(globalThis.sampleMode==='cancel')throw new DOMException('Cancelled','AbortError');
+        if(globalThis.sampleMode==='error')throw new DOMException('Unavailable','NotAllowedError');
+        return {sRGBHex:'#416a7b'};
+      }
+    };
+  });
+  await sampled.goto(origin+'/?demo=1');
+  await sampled.getByRole('button',{name:'Settings',exact:true}).click();
+  const sampleDialog=sampled.getByRole('dialog',{name:'Settings',exact:true});
+  await sampleDialog.getByText('Custom',{exact:true}).click();
+  const drop=sampleDialog.getByRole('button',{name:'Eyedropper',exact:true});
+  assert(await drop.isEnabled());
+  assert.equal(await sampled.evaluate(()=>sampleCalls),0);
+  await drop.click();
+  const sampleHex=sampleDialog.getByRole('textbox',{name:'Hex',exact:true});
+  assert.equal(await sampleHex.inputValue(),'#416A7B');
+  await sampled.evaluate(()=>{sampleMode='cancel';});
+  await drop.click();
+  assert.equal(await sampleHex.inputValue(),'#416A7B');
+  await sampled.evaluate(()=>{sampleMode='error';});
+  await drop.click();
+  await sampleDialog.getByText(/could not open the eyedropper/).waitFor();
+  assert.equal(await sampleHex.inputValue(),'#416A7B');
+  assert.equal(await sampled.evaluate(()=>sampleCalls),3);
+  await sampled.close();
 
   // Exercise the actual frontend launch/cancel/mount states with synthetic IPC.
   const native=await browser.newPage();
@@ -385,7 +477,7 @@ try{
   assert(await mac.getByRole('button',{name:'Settings',exact:true}).isVisible());
   assert(await mac.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
   assert.equal(await native.locator('[data-tauri-drag-region]').count(),await native.evaluate(()=>/Mac/.test(navigator.platform||navigator.userAgent)?2:0));
-  console.log('Chromium passed: shared viewport dither, loaded local variable font, motion toggles, local settings, five-level labeled rings, depth, keyboard and directional transitions, all views, global folder/file search, inspector, small window, reduced motion, no external requests and mock native scan/cancel/mount and Mac Home drill, separate scan and rescan.');
+  console.log('Chromium passed: shared viewport dither, loaded local variable font, motion toggles, local settings and custom color, five-level labeled rings, depth, keyboard and directional transitions, all views, global folder/file search, inspector, small window, reduced motion, no external requests and mock native scan/cancel/mount and Mac Home drill, separate scan and rescan.');
 } finally {
   await browser?.close();
   await new Promise(resolve=>server.close(resolve));

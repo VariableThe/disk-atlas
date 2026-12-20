@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.2
+
+- Include the current local Home once in startup-disk results and add a separate Home scan.
+- Avoid opening common macOS privacy-protected folders during automatic scans and show what was left out.
+
 ## 0.4.1
 
 - Give the slower full-window wave finer, softer twilight-blue and cobalt dither with rounded halftone echoes.

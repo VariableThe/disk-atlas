@@ -272,7 +272,62 @@ try{
   assert(await native.evaluate(()=>calls.some(item=>item.command==='scan_mount'&&item.args.id===7)));
   assert(await native.evaluate(()=>calls.filter(item=>item.command==='choose_scan_root').every(item=>!Object.hasOwn(item.args,'path'))));
   assert((await native.getByText('Demo data',{exact:true}).count())===0);
-  console.log('Chromium passed: shared viewport dither, loaded local variable font, motion toggles, five-level labeled rings, depth, keyboard and directional transitions, all views, global folder/file search, inspector, small window, reduced motion, no external requests and mock native scan/cancel/mount.');
+  if(await native.evaluate(()=>!/Mac/.test(navigator.platform||navigator.userAgent))){
+    assert.equal(await native.getByRole('button',{name:'Scan Home'}).count(),0);
+  }
+  const mac=await browser.newPage({reducedMotion:'reduce'});
+  await mac.addInitScript(payload=>{
+    Object.defineProperty(navigator,'platform',{get:()=> 'MacIntel'});
+    let scope='device',ready=false;
+    globalThis.calls=[];
+    globalThis.__TAURI__={core:{invoke:async (command,args)=>{
+      globalThis.calls.push({command,args});
+      switch(command){
+        case 'scan_this_device': scope='device';ready=true;return;
+        case 'scan_home': scope='home';ready=true;return;
+        case 'rescan_root': ready=true;return;
+        case 'list_mounts': return [];
+        case 'scan_status': {
+          if(!ready)return {phase:'idle'};
+          ready=false;
+          const sample=payload.nodes[0];
+          const homeRoot='/Users/atlas-fixture';
+          const entry=(name,parent,kind,bytes,anchor)=>({...sample,name,parent,kind,logical:bytes,allocated:bytes,anchor});
+          const nodes=scope==='home'
+            ? [entry('Home',null,'folder',17),entry('project',0,'file',17)]
+            : [entry('/',null,'folder',21),entry('Mac Data',0,'folder',4),entry('Home',0,'folder',17,homeRoot),entry('project',2,'file',17)];
+          const snapshot={...payload,root:scope==='home'?homeRoot:'/',scope,startup_data:scope==='device',nodes,files:1,folders:nodes.length-1,
+            completion:'partial',examined:5,skipped:2,errors:0,
+            mac_privacy:{home_in_scope:true,home_node:scope==='home'?0:2,excluded:2},
+            warnings:[{node:scope==='home'?0:2,reason:'Protected location left unopened by the automatic scan'}]};
+          return {phase:'ready',snapshot};
+        }
+        default: throw new Error('Unexpected macOS fixture IPC: '+command);
+      }
+    }}};
+  },sampleSnapshot());
+  await mac.goto(origin);
+  await mac.getByText(/Protected folders and other users are skipped/).waitFor();
+  await mac.getByRole('button',{name:'Scan this Mac',exact:true}).click();
+  await mac.getByRole('heading',{name:'Startup disk',exact:true}).waitFor();
+  await mac.getByText(/Mac Data volume plus your Home/).waitFor();
+  await mac.getByText('Limited scan',{exact:true}).waitFor();
+  await mac.getByRole('button',{name:'Details',exact:true}).click();
+  await mac.getByText(/Protected location left unopened/).waitFor();
+  await mac.getByRole('button',{name:'Show Home in map',exact:true}).click();
+  const macCrumbs=mac.getByRole('navigation',{name:'Folder path'});
+  assert.equal(await macCrumbs.getByRole('button',{name:'Home',exact:true}).getAttribute('aria-current'),'location');
+  assert.equal(await mac.evaluate(()=>calls.filter(item=>item.command.startsWith('scan_')&&item.command!=='scan_status').length),1,'Home jump uses the indexed node, not a second scan');
+  await mac.getByRole('button',{name:'Scan Home',exact:true}).click();
+  await mac.getByRole('heading',{name:'Home',exact:true}).waitFor();
+  await mac.getByText(/Your current macOS Home only/).waitFor();
+  assert.equal(await mac.getByRole('button',{name:'Show Home in map',exact:true}).count(),0);
+  await mac.getByRole('button',{name:'Rescan Home',exact:true}).click();
+  await mac.getByRole('heading',{name:'Home',exact:true}).waitFor();
+  const macCalls=await mac.evaluate(()=>calls.filter(item=>['scan_this_device','scan_home','rescan_root','choose_scan_root'].includes(item.command)));
+  assert.deepEqual(macCalls.map(call=>call.command),['scan_this_device','scan_home','rescan_root']);
+  assert(macCalls.every(call=>!Object.hasOwn(call.args,'path')),'no quick-scan path comes from the frontend');
+  console.log('Chromium passed: shared viewport dither, loaded local variable font, motion toggles, five-level labeled rings, depth, keyboard and directional transitions, all views, global folder/file search, inspector, small window, reduced motion, no external requests and mock native scan/cancel/mount and Mac Home drill, separate scan and rescan.');
 } finally {
   await browser?.close();
   await new Promise(resolve=>server.close(resolve));

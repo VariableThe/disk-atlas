@@ -1,10 +1,10 @@
-//! Tauri boundary: a native picker or the fixed startup root, never a frontend-supplied path.
+//! Tauri boundary: a native picker, startup root, or current Mac Home. No frontend path.
 #![forbid(unsafe_code)]
 
-use disk_atlas_scanner::{scan_bound, scan_device, Snapshot, DEFAULT_INDEX_LIMIT};
+use disk_atlas_scanner::{scan_bound, scan_device, scan_home as scan_current_home, Snapshot, DEFAULT_INDEX_LIMIT};
 use serde::Serialize;
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed},
         Arc, Mutex,
@@ -14,7 +14,20 @@ use tauri::{AppHandle, State};
 use tauri_plugin_dialog::DialogExt;
 
 #[derive(Clone)]
-struct SelectedRoot { path: PathBuf, expected: Option<(u64, u64)>, device: bool }
+enum SelectedRoot {
+    Folder { path: PathBuf, expected: Option<(u64, u64)> },
+    Device,
+    Home,
+}
+
+impl SelectedRoot {
+    fn folder_path(&self) -> Option<&Path> {
+        match self { Self::Folder { path, .. } => Some(path), _ => None }
+    }
+    fn label(&self) -> &'static str {
+        match self { Self::Folder { .. } => "the selected folder", Self::Device => "the startup disk", Self::Home => "Home" }
+    }
+}
 
 struct SavedMount { id: usize, label: String, root: SelectedRoot }
 
@@ -70,31 +83,36 @@ fn launch(
     }
     let manager = mgr.clone();
     let spawned = std::thread::Builder::new().name("atlas-scan".into()).spawn(move || {
-        let result = if root.device {
-            scan_device(&progress, &cancel)
-        } else {
-            scan_bound(&root.path, DEFAULT_INDEX_LIMIT, &progress, &cancel, root.expected)
+        let result = match &root {
+            SelectedRoot::Device => scan_device(&progress, &cancel),
+            SelectedRoot::Home => scan_current_home(&progress, &cancel),
+            SelectedRoot::Folder { path, expected } =>
+                scan_bound(path, DEFAULT_INDEX_LIMIT, &progress, &cancel, *expected),
         };
         if let Ok(mut state) = manager.lock() {
             state.job = match result {
                 Ok(snapshot) => {
                     let mut latest = root;
                     if save_mount {
-                        latest.expected = Some(snapshot.root_identity);
-                        let label = snapshot.nodes[0].name.clone();
-                        if let Some(existing) = state.mounts.iter_mut().find(|m| m.root.path == latest.path) {
-                            existing.root = latest.clone();
-                            existing.label = label;
-                        } else {
-                            let id = state.next_id;
-                            state.next_id += 1;
-                            state.mounts.push(SavedMount { id, label, root: latest.clone() });
+                        if let SelectedRoot::Folder { expected, .. } = &mut latest {
+                            *expected = Some(snapshot.root_identity);
+                        }
+                        if let Some(path) = latest.folder_path() {
+                            let label = snapshot.nodes[0].name.clone();
+                            if let Some(existing) = state.mounts.iter_mut().find(|m| m.root.folder_path() == Some(path)) {
+                                existing.root = latest.clone();
+                                existing.label = label;
+                            } else {
+                                let id = state.next_id;
+                                state.next_id += 1;
+                                state.mounts.push(SavedMount { id, label, root: latest.clone() });
+                            }
                         }
                     }
                     state.last_root = Some(latest);
                     Job::Ready(snapshot)
                 }
-                Err(error) => Job::Error(format!("Could not scan the selected folder: {error}")),
+                Err(error) => Job::Error(format!("Could not scan {}: {error}", root.label())),
             };
         }
     });
@@ -124,7 +142,7 @@ fn choose_scan_root(app: AppHandle, manager: State<'_, JobManager>, as_mount: bo
         match chosen {
             Some(folder) => match folder.into_path() {
                 Ok(path) => {
-                    let _ = launch(&mgr, SelectedRoot { path, expected: None, device: false }, as_mount, true);
+                    let _ = launch(&mgr, SelectedRoot::Folder { path, expected: None }, as_mount, true);
                 }
                 Err(_) => {
                     if let Ok(mut s) = mgr.lock() {
@@ -140,12 +158,15 @@ fn choose_scan_root(app: AppHandle, manager: State<'_, JobManager>, as_mount: bo
 
 #[tauri::command]
 fn scan_this_device(manager: State<'_, JobManager>) -> Result<(), String> {
-    launch(
-        &manager.inner().0,
-        SelectedRoot { path: PathBuf::from("/"), expected: None, device: true },
-        false,
-        false,
-    )
+    launch(&manager.inner().0, SelectedRoot::Device, false, false)
+}
+
+#[tauri::command]
+fn scan_home(manager: State<'_, JobManager>) -> Result<(), String> {
+    if !cfg!(target_os = "macos") {
+        return Err("The Home quick scan is available on macOS.".into());
+    }
+    launch(&manager.inner().0, SelectedRoot::Home, false, false)
 }
 
 #[tauri::command]
@@ -177,10 +198,9 @@ fn forget_mount(manager: State<'_, JobManager>, id: usize) -> Result<(), String>
     if matches!(state.job, Job::Choosing | Job::Running { .. }) {
         return Err("Wait for the active scan before forgetting a mount.".into());
     }
-    if let Some(path) = state.mounts.iter().find(|m| m.id == id).map(|m| m.root.path.clone()) {
-        if state.last_root.as_ref().is_some_and(|last| !last.device && last.path == path) {
-            state.last_root = None;
-        }
+    let forgotten = state.mounts.iter().find(|m| m.id == id).and_then(|m| m.root.folder_path());
+    if forgotten.is_some() && state.last_root.as_ref().and_then(SelectedRoot::folder_path) == forgotten {
+        state.last_root = None;
     }
     state.mounts.retain(|m| m.id != id);
     Ok(())
@@ -216,7 +236,7 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .manage(JobManager::default())
         .invoke_handler(tauri::generate_handler![
-            choose_scan_root, scan_this_device, rescan_root, scan_mount, list_mounts, forget_mount,
+            choose_scan_root, scan_this_device, scan_home, rescan_root, scan_mount, list_mounts, forget_mount,
             cancel_scan, scan_status,
         ])
         .run(tauri::generate_context!())

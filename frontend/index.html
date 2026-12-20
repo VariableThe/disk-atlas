@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="description" content="Disk Atlas, a local, read-only storage explorer.">
+  <title>Disk Atlas</title>
+  <link rel="icon" href="./atlas.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <a class="skip-link" href="#main">Skip to content</a>
+    <div class="brand"><img src="./atlas.svg" aria-hidden="true" alt="" width="39" height="39"><div><strong>Disk Atlas</strong><span>STORAGE EXPLORER</span></div></div>
+    <div class="top-right"><button id="motion" type="button" class="quiet motion">Motion on</button><span id="mode" class="mode"><i></i> Read-only</span></div>
+  </header>
+  <div class="shell">
+    <aside class="sidebar" aria-label="Explorer">
+      <div class="side-main">
+        <div class="side-label">WORKSPACE</div>
+        <nav id="nav" aria-label="Views">
+          <button class="nav-item" data-view="atlas" aria-current="page"><i>▦</i> Disk map</button>
+          <button class="nav-item" data-view="largest"><i>▤</i> Largest files</button>
+          <button class="nav-item" data-view="copies"><i>▣</i> Possible copies</button>
+          <button class="nav-item" data-view="age"><i>◷</i> File age</button>
+          <button class="nav-item" data-view="search"><i>⌕</i> Search <kbd>/</kbd></button>
+          <button class="nav-item" data-view="review"><i>☷</i> Review list <span id="review-count" class="count">0</span></button>
+          <button class="nav-item" data-view="mounts"><i>◇</i> Tailscale mounts</button>
+        </nav>
+        <div class="side-label side-session">SCAN</div>
+        <div id="scan-source" class="scan-source"><i>▰</i><div><strong>No scan yet</strong><span>Pick a local folder</span></div></div>
+        <button id="rescan" class="quiet full-action" type="button" hidden>↻ Rescan folder</button>
+      </div>
+      <div class="side-foot"><span class="pixel-mark" aria-hidden="true"></span><div><strong>Local by design</strong><span>No uploads. No deletions.</span></div></div>
+    </aside>
+
+    <main id="main" tabindex="-1">
+      <section id="hero" class="hero" aria-labelledby="hero-title">
+        <canvas id="wave" aria-hidden="true"></canvas><div class="hero-mask" aria-hidden="true"></div>
+        <div class="hero-inner"><p class="overline"><span></span> YOUR FILESYSTEM, IN FOCUS</p>
+          <h1 id="hero-title">Find your space.</h1>
+          <p id="hero-copy">See what takes up room, from the biggest folder to the smallest file.</p>
+          <div class="actions"><button id="choose" class="primary" type="button"><span aria-hidden="true">＋</span> Choose folder</button><button id="demo" class="quiet" type="button">Explore demo</button></div>
+        </div>
+        <span class="hero-index" aria-hidden="true">ATLAS / 01</span>
+      </section>
+
+      <div id="status" class="status" role="status" aria-live="polite" hidden>
+        <span id="status-icon" aria-hidden="true"></span><div><strong id="status-title"></strong><p id="status-description"></p></div>
+        <button id="cancel" type="button" class="quiet" hidden>Cancel scan</button><button id="errors-toggle" type="button" class="quiet" aria-expanded="false" hidden>Details</button>
+      </div>
+      <section id="errors" class="errors" aria-label="Scan notes" hidden></section>
+
+      <section id="summary" class="summary" aria-label="Scan totals" hidden></section>
+
+      <section id="content" class="panel">
+        <div class="panel-head">
+          <div><p id="view-overline" class="overline">01 / EXPLORE</p><h2 id="view-title">Disk map</h2><p id="view-description">See what's using space in this folder.</p></div>
+          <div id="view-controls" class="view-controls"></div>
+        </div>
+        <div id="view-body"></div>
+      </section>
+      <aside id="selection" class="selection" aria-label="Selected item" hidden></aside>
+      <footer><span><i></i> LOCAL &amp; READ-ONLY</span><span id="file-foot">NO DATA LEAVES THIS APP</span></footer>
+    </main>
+  </div>
+  <script type="module" src="./app.mjs"></script>
+</body>
+</html>

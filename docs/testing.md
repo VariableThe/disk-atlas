@@ -1,0 +1,16 @@
+# Verification
+
+## Automated
+
+- `npm test`: frontend accounting and chart layout, search, age, possible copy and review invariants.
+- `cargo test --manifest-path src-tauri/scanner/Cargo.toml`: read-only fixtures for sparse files, hard links, permissions, link cycles, missing/replaced roots, limits and cancellation.
+- `cargo check --manifest-path src-tauri/Cargo.toml`: native Tauri types and compile-time asset validation.
+- `npm run test:browser`: optional UI test. Install `playwright-core` and Chromium into a separate test tool directory or point `PLAYWRIGHT_CORE` to its installed package and `CHROMIUM` to the executable. Test uses localhost, synthetic data and a mocked Tauri bridge; it does not attest to native functionality.
+
+## Manual desktop acceptance
+
+Use a disposable directory containing nested folders, empty files, a sparse file, one duplicate-size pair, a hard link and a symlink that goes outside. Confirm the app requests only the selected directory and never follows the link. Compare allocated and logical totals with the fixture. Cancel while scanning a larger test tree. A protected folder should be noted without asking for administrator access.
+
+Change visualizations with the keyboard, drill in and back out, search and stage a file and its parent folder in the review list. Verify no deletion or move. Turn reduced motion on and confirm the hero stops moving.
+
+Mount a share you control via the OS with read-only access. Select it from Tailscale mounts, scan, rescan, unmount, then check that the saved entry refuses a replacement path at the same location. Confirm the app did not configure networking or authenticate to the share. Test on both a Mac and a Linux desktop before calling this workflow verified.

@@ -1,0 +1,33 @@
+name: Disk Atlas checks
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  verify:
+    name: Verify (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 22
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Install Linux desktop prerequisites
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
+      - name: Test local frontend model and generate app icon
+        run: |
+          node --test tests/model.test.mjs
+          node scripts/icons.mjs
+      - name: Test Rust filesystem scanner
+        run: cargo test --manifest-path src-tauri/scanner/Cargo.toml
+      - name: Build the desktop app
+        run: cargo build --manifest-path src-tauri/Cargo.toml

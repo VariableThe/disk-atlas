@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "local-main",
+  "description": "Local disk dashboard; no frontend shell, filesystem, or dialog plugin privileges.",
+  "windows": ["main"],
+  "permissions": []
+}

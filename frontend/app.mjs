@@ -4,7 +4,6 @@ import {
 } from './model.mjs';
 import { atlasWave } from './wave.mjs';
 import { orbitLayout, orbitScene, orbitDemo } from './orbit.mjs';
-import { plateWave } from './plate-wave.mjs';
 
 const $ = id => document.getElementById(id);
 const invoke = window.__TAURI__?.core?.invoke;
@@ -22,12 +21,12 @@ const views = {
   mounts: ['Tailscale mounts', 'Scan a remote share that your computer has already mounted.'],
 };
 const chartModes = ['Rings', 'Treemap', 'Icicle', 'Bars', 'Table'];
-const colors = ['#1d46b6', '#294b86', '#424d83', '#205165', '#4f416d', '#305d9b', '#3a4260', '#315664'];
+const colors = ['#2561FB','#45536D','#33415B','#53637A','#374357','#55637F','#2E3C55','#465878'];
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
-let motionOff = reduced.matches;
+let motionOff = false;
 let index = null, demo = false, busy = false, canRescan = false;
 let view = 'atlas', chart = 'Rings', metric = 'allocated', folder = 0, selected = null;
-let ringLevels=5, activePlate=null;
+let ringLevels=5;
 let staged = [], pageSize = 100, query = '', minSize = 0, age = 'all', savedMounts = [];
 let notice = null;
 const selectionPanel = $('selection');
@@ -62,10 +61,22 @@ function updateMotion() {
   $('motion').setAttribute('aria-pressed',String(!inactive));
   $('motion').disabled=disabled;
   $('motion').title=disabled?'Your operating system requests reduced motion':'Toggle decorative wave motion';
-  setWave(!inactive && !index);
-  activePlate?.setMotion(!inactive);
+  wave.setMotion(!inactive);
 }
-const setWave=atlasWave($('wave'));
+function waveZones(){
+  const groups=[
+    ['.topbar',.20,36],['.side-main',.24,56],['.hero-inner',.17,70],
+    ['.status,.errors,.summary',.18,32],['.panel-head,.crumbs,.rollup-note',.21,34],
+    ['.scope-focus,.atlas-list,.selection,.orbit-readout,footer',.20,56],
+    ['.panel:not(.map-panel) #view-body',.17,46],['.orbit-outline:not(.orbit-dashed)',.34,100,true],
+  ];
+  return groups.flatMap(([selector,quiet,falloff,ellipse])=>
+    Array.from(document.querySelectorAll(selector), element=>{
+      const {left,top,right,bottom}=element.getBoundingClientRect();
+      return {left,top,right,bottom,quiet,falloff,ellipse};
+    }));
+}
+const wave=atlasWave($('wave'),waveZones);
 reduced.addEventListener?.('change',updateMotion);
 $('motion').addEventListener('click',() => { motionOff=!motionOff; updateMotion(); });
 updateMotion();
@@ -83,6 +94,7 @@ function setStatus(title, description, kind = '', controls = {}) {
     $('errors').hidden=true;
     $('errors-toggle').setAttribute('aria-expanded','false');
   }
+  wave.layout();
 }
 function snapshotStatus() {
   $('errors').replaceChildren();
@@ -140,7 +152,7 @@ function refreshTop() {
   const name=busy?'Scan in progress':index?index.nodes[0].name:'No scan yet';
   source.append(el('strong','',name),el('span','',index?index.snapshot.root:native?'Pick a local folder':'Demo available'));
   if(index) source.title=index.snapshot.root;
-  $('scan-source').append(el('i','','▰'),source);
+  $('scan-source').append(source);
   $('file-foot').textContent=index?(demo?'Sample scan':(readableCount(index.snapshot.examined ?? index.nodes.length)+' entries examined')):'No scan active';
   if(busy) $('scope-hint').textContent='Reading filesystem metadata only.';
   else if(index) $('scope-hint').textContent=demo?'Sample data, not your files':index.snapshot.scope==='device'?(index.snapshot.startup_data?'/ and Mac Data':'/ only') : index.snapshot.root;
@@ -188,7 +200,6 @@ function render() {
     else button.removeAttribute('aria-current');
   });
   const [title,description]=views[view];
-  activePlate?.close();activePlate=null;
   $('content').classList.toggle('map-panel',view==='atlas');
   $('view-title').textContent=title;
   $('view-description').textContent=description;
@@ -240,7 +251,7 @@ function render() {
     if(view==='age') renderAge(body);
     if(view==='review') renderReview(body);
   }
-  renderSelection();
+  renderSelection();wave.layout();
 }
 function focusCrumb(){ document.querySelector('.crumbs [aria-current]')?.focus(); }
 function drill(id, focus=false){
@@ -287,7 +298,9 @@ function rows(ids, options={}) {
     select.setAttribute('aria-pressed',String(selected===id));
     const path=filePath(index,id);
     const filename=el('span','filename');
-    const icon=el('i','',isFolder?'▱':isSkipped?'⊘':'▧'); icon.setAttribute('aria-hidden','true');
+    const icon=svg('svg',{width:13,height:13,viewBox:'0 0 16 16',class:'row-kind','aria-hidden':'true'});
+    const drawing=isFolder?'M2 4.2h4l1.4 1.5H14v6.1H2z':isSkipped?'M4 4l8 8m0-8-8 8':'M4 2.7h5.6L12 5v8.3H4zm5.6 0V5H12';
+    icon.append(svg('path',{d:drawing,fill:'none',stroke:'currentColor','stroke-width':1.12,'stroke-linecap':'round','stroke-linejoin':'round'}));
     const labels=el('span');
     labels.append(el('strong','',n.name+(n.hard_link_alias?' · link':'')));
     if(options.paths||isSkipped) labels.append(el('small','',isSkipped?'Skipped during scan':path));
@@ -340,7 +353,7 @@ function renderAtlas(body){
   const hasRingValues=ids.some(id=>index.nodes[id][metric]>0)||(rollup?.[metric]??0)>0;
   const side=el('div','atlas-side');
   const focus=el('div','scope-focus');
-  focus.append(el('h3','',index.nodes[folder].name),el('p','',readableCount(ids.length)+' indexed items'));
+  focus.append(el('h3','','Contents'),el('p','',readableCount(ids.length)+' indexed '+(ids.length===1?'item':'items')));
   side.append(focus);
   if(chart==='Rings'&&hasRingValues){
     const orbit=rings();
@@ -432,7 +445,6 @@ function interactiveSVG(node, label, action){
 function rings(){
   const layout=orbitLayout(index,folder,metric,ringLevels);
   const frame=el('div','orbit-frame');
-  const field=el('canvas','orbit-wave');field.setAttribute('aria-hidden','true');
   const graph=svgDesc(orbitScene(layout));
   graph.classList.add('orbit-svg');
   const caption=el('div','orbit-readout');
@@ -478,8 +490,7 @@ function rings(){
   }
   const hub=graph.querySelector('[data-hub]');
   if(folder!==0)interactiveSVG(hub,'Go up one folder',()=>drill(index.nodes[folder].parent,true));
-  frame.append(field,graph,caption);
-  activePlate=plateWave(field,!(motionOff||reduced.matches));
+  frame.append(graph,caption);
   return {node:frame,colors:layout.branches,preview};
 }
 function renderSearch(body){

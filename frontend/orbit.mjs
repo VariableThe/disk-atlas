@@ -4,7 +4,7 @@ import { bytes, chartItems, GiB, day, sampleSnapshot } from './model.mjs';
 const TAU = 2 * Math.PI;
 const START = -Math.PI / 2;
 const RING_BUDGETS = [32, 90, 126, 152, 152];
-export const ORBIT_PALETTE = ['#2561FB','#53AACF','#E89A63','#827AE8','#5EBAA3','#D982AB','#9FAEDF','#77A8F5'];
+export const ORBIT_PALETTE = ['#2561FB','#4C5D78','#3A4861','#5F6F88','#354158','#4B5870','#68778C','#465975'];
 export const PLATE = Object.freeze({ width:680, height:576, x:340, y:287, inner:83, outer:242 });
 
 const rounded = n => Math.round(n*1000)/1000;
@@ -15,8 +15,8 @@ const hex = n => Math.round(clamp(n,0,255)).toString(16).padStart(2,'0');
 const asRGB = h => [1,3,5].map(i=>parseInt(h.slice(i,i+2),16));
 
 function shade(color, depth, ordinal){
-  const t=depth===0?0:clamp(.10+depth*.112+((ordinal%4)-1.5)*.061,.08,.64);
-  const paper=[222,235,255], rgb=asRGB(color);
+  const t=depth===0?0:clamp(.06+depth*.083+((ordinal%4)-1.5)*.077,.035,.53);
+  const paper=[156,173,207], rgb=asRGB(color);
   return '#'+rgb.map((c,i)=>hex(c+(paper[i]-c)*t)).join('');
 }
 
@@ -92,9 +92,9 @@ export function orbitLayout(index, folder, metric, wanted=5){
         if(last-first<.000075){first=last;continue;}
         const inner=PLATE.inner+depth*width+.62,outer=inner+width-1.24;
         const branch=depth===0?(item.id??-1):parent.branch;
-        const base=depth===0?(item.id===null?'#5B6D96':pickColor(ordinal)):(branches.get(branch)??'#5B6D96');
+        const base=depth===0?(item.id===null?'#5B6D96':pickColor(ordinal)):(branches.get(branch)??'#4A566E');
         if(depth===0)branches.set(branch,base);
-        const fill=item.id===null?'#50648D':shade(base,depth,ordinal);
+        const fill=item.id===null?'#323E53':shade(base,depth,ordinal);
         const key=parent.key+'-'+ordinal;
         const fontSize=depth===0?13:depth<3?11:9;
         const mid=(inner+outer)/2;
@@ -124,13 +124,13 @@ export function orbitScene(layout){
   const desc=node('desc',{id:'atlas-orbit-desc'},[], 'Each ring is one folder level deeper. Arc lengths show each item’s share of the open folder.');
   const guide=[node('circle',{cx:x,cy:y,r:outer+10,class:'orbit-outline'}),
     node('circle',{cx:x,cy:y,r:outer+18,class:'orbit-outline orbit-dashed'})];
-  for(let t=0;t<80;t++){
-    const a=START+t*TAU/80,major=t%20===0;
+  for(let t=0;t<40;t++){
+    const a=START+t*TAU/40,major=t%10===0;
     const p=point(outer+11,a),q=point(outer+(major?22:15),a);
     guide.push(node('line',{x1:p[0],y1:p[1],x2:q[0],y2:q[1],class:major?'orbit-tick major':'orbit-tick'}));
     if(major){
       const v=point(outer+31,a);
-      guide.push(node('text',{x:v[0],y:v[1]+3,class:'orbit-scale'},[],t*1.25+'%'));
+      guide.push(node('text',{x:v[0],y:v[1]+3,class:'orbit-scale'},[],t*2.5+'%'));
     }
   }
   const definitions=[];

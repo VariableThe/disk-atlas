@@ -61,7 +61,8 @@ function updateMotion() {
   $('motion').setAttribute('aria-pressed',String(!inactive));
   $('motion').disabled=disabled;
   $('motion').title=disabled?'Your operating system requests reduced motion':'Toggle decorative wave motion';
-  document.body.toggleAttribute("data-still",inactive);
+  document.body.toggleAttribute('data-still',inactive);
+  if(inactive)document.querySelector('.orbit-frame[data-depth-change]')?.removeAttribute('data-depth-change');
   wave.setMotion(!inactive);
 }
 function waveZones(){
@@ -447,7 +448,7 @@ function interactiveSVG(node, label, action){
 function rings(depthChange){
   const layout=orbitLayout(index,folder,metric,ringLevels);
   const frame=el('div','orbit-frame');
-  if(depthChange)frame.dataset.depthChange=depthChange;
+  if(depthChange&&!motionOff&&!reduced.matches)frame.dataset.depthChange=depthChange;
   const graph=svgDesc(orbitScene(layout));
   graph.classList.add('orbit-svg');
   const caption=el('div','orbit-readout');

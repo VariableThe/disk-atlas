@@ -208,6 +208,8 @@ try{
   await animated.keyboard.press('Enter');
   await scope.getByRole('button',{name:'Projects',exact:true}).waitFor();
   assert.equal(await animated.locator('.orbit-svg').evaluate(svg=>getComputedStyle(svg).animationName),'none');
+  await animated.getByRole('button',{name:'Motion off'}).click();
+  assert.equal(await animated.locator('.orbit-svg').evaluate(svg=>getComputedStyle(svg).animationName),'none','turning motion back on must not replay a past drill');
   await animated.close();
 
   // Exercise the actual frontend launch/cancel/mount states with synthetic IPC.

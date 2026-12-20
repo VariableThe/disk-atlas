@@ -7,6 +7,37 @@ import { sampleSnapshot } from '../frontend/model.mjs';
 const require=createRequire(import.meta.url);
 const { chromium }=require(process.env.PLAYWRIGHT_CORE??'playwright-core');
 const server=await preview(0);
+
+async function clickPaintedShape(page, target, shapeSelector){
+  // An annular slice is concave: the center of its bounding box can be in
+  // the hole, over another slice or the hub. Choose a painted, unobscured
+  // point and still use a real browser pointer click.
+  await target.scrollIntoViewIfNeeded();
+  const point=await target.evaluate((group,selector)=>{
+    const shape=group.querySelector(selector);
+    if(!(shape instanceof SVGGeometryElement))return null;
+    const ctm=shape.getScreenCTM();
+    if(!ctm)return null;
+    const inverse=ctm.inverse(),bbox=shape.getBBox();
+    // Favor the middle where possible, then sample the actual fill.
+    const fractions=[.5,.37,.63,.25,.75,.14,.86,.07,.93];
+    for(const u of fractions)for(const v of fractions){
+      const local=new DOMPoint(bbox.x+u*bbox.width,bbox.y+v*bbox.height);
+      if(!shape.isPointInFill(local))continue;
+      const screen=local.matrixTransform(ctm);
+      const offsets=[[0,0],[-1.5,0],[1.5,0],[0,-1.5],[0,1.5]];
+      if(offsets.every(([dx,dy])=>{
+        const x=screen.x+dx,y=screen.y+dy;
+        const sample=new DOMPoint(x,y).matrixTransform(inverse);
+        return shape.isPointInFill(sample)&&document.elementFromPoint(x,y)===shape;
+      }))return {x:screen.x,y:screen.y};
+    }
+    return null;
+  },shapeSelector);
+  assert(point,'expected a visible interior point on '+await target.getAttribute('aria-label'));
+  await page.mouse.click(point.x,point.y);
+}
+
 let browser;
 try{
   browser=await chromium.launch({
@@ -20,7 +51,6 @@ try{
   page.on('request',req=>{if(!req.url().startsWith(origin+'/'))external.push(req.url());});
   await page.goto(origin);
   await page.getByRole('heading',{name:'Scan your disk.'}).waitFor();
-  assert(await page.getByRole('button',{name:/Scan this (device|Mac)/}).isDisabled());
   await page.waitForFunction(()=>{
     const canvas=document.getElementById('wave');
     return canvas.width>10 && canvas.height>10 &&
@@ -31,12 +61,10 @@ try{
     await mkdir(process.env.SCREENSHOT_DIR,{recursive:true});
     await page.screenshot({path:process.env.SCREENSHOT_DIR+'/disk-atlas-start.png',fullPage:true});
   }
+  assert(await page.getByRole('button',{name:/Scan this (device|Mac)/}).isDisabled());
   await page.goto(origin+'/?demo=1');
   await page.getByRole('heading',{name:'Disk map',exact:true}).waitFor();
   await page.locator('.orbit-svg .orbit-sector').first().waitFor();
-  assert(await page.locator('.orbit-svg .orbit-arc-name').count()>7);
-  assert(await page.locator('.orbit-svg .orbit-sector').count()>50);
-  assert(await page.locator('.share-track').count()>4);
   await page.waitForFunction(()=>{
     const canvas=document.querySelector('.orbit-wave');
     if(!canvas||canvas.width<20)return false;
@@ -45,6 +73,12 @@ try{
     for(let i=3;i<pixels.length;i+=4)if(pixels[i]>90)occupied++;
     return occupied>pixels.length/4*.06;
   });
+  if(process.env.SCREENSHOT_DIR){
+    await page.screenshot({path:process.env.SCREENSHOT_DIR+'/disk-atlas-demo.png',fullPage:true});
+  }
+  assert(await page.locator('.orbit-svg .orbit-arc-name').count()>7);
+  assert(await page.locator('.orbit-svg .orbit-sector').count()>50);
+  assert(await page.locator('.share-track').count()>4);
   await page.getByText('Item details',{exact:true}).waitFor();
   assert(await page.locator('#hero').evaluate(el=>el.getBoundingClientRect().height) < openingHeight/2);
   const mapWidth=await page.locator('.chart-frame').evaluate(el=>el.getBoundingClientRect().width);
@@ -52,25 +86,29 @@ try{
   assert(mapWidth/paneWidth > .63,'the map is the primary pane');
   assert.equal(await page.getByRole('button',{name:'Choose folder'}).isDisabled(),true);
   assert.equal(await page.getByRole('button',{name:'Motion off'}).isDisabled(),true);
-  if(process.env.SCREENSHOT_DIR){
-    await mkdir(process.env.SCREENSHOT_DIR,{recursive:true});
-    await page.screenshot({path:process.env.SCREENSHOT_DIR+'/disk-atlas-demo.png',fullPage:true});
-  }
   const arc=page.locator('.orbit-svg').getByRole('button',{name:/^Projects,/}).first();
   await arc.focus();
   await page.keyboard.press('ArrowDown');
   assert(await page.evaluate(()=>document.activeElement.classList.contains('orbit-sector')&&document.activeElement.getAttribute('tabindex')==='-1'));
   await page.keyboard.press('ArrowUp');
   assert(await page.evaluate(()=>document.activeElement.getAttribute('aria-label').startsWith('Projects,')));
-  await arc.click();
-  await page.getByRole('navigation',{name:'Folder path'}).getByRole('button',{name:'Projects'}).waitFor();
+  await clickPaintedShape(page,arc,'.orbit-shape');
+  const crumbs=page.getByRole('navigation',{name:'Folder path'});
+  const projects=crumbs.getByRole('button',{name:'Projects',exact:true});
+  assert.equal(await projects.getAttribute('aria-current'),'location');
+  const nested=page.locator('.orbit-svg').getByRole('button',{name:/^Composites,/}).first();
+  await clickPaintedShape(page,nested,'.orbit-shape');
+  assert.equal(await crumbs.getByRole('button',{name:'Composites',exact:true}).getAttribute('aria-current'),'location');
+  await clickPaintedShape(page,page.getByRole('button',{name:'Go up one folder'}),'.orbit-disc');
+  assert.equal(await projects.getAttribute('aria-current'),'location');
   const before=await page.locator('.orbit-sector').count();
   await page.getByRole('button',{name:'Fewer rings',exact:true}).click();
   await page.getByText('4 rings',{exact:true}).waitFor();
   assert(await page.locator('.orbit-sector').count()<=before);
   await page.getByRole('button',{name:'More rings',exact:true}).click();
   await page.getByText('5 rings',{exact:true}).waitFor();
-  await page.getByRole('button',{name:'Go up one folder'}).click();
+  await clickPaintedShape(page,page.getByRole('button',{name:'Go up one folder'}),'.orbit-disc');
+  assert.equal(await crumbs.getByRole('button',{name:'Demo disk',exact:true}).getAttribute('aria-current'),'location');
   for(const [mode,selector] of [['Treemap','.treemap .tile'],['Icicle','.treemap .tile'],['Bars','.bars-chart .chartbar'],['Table','.long-list .row']]){
     await page.getByRole('button',{name:mode,exact:true}).click();
     await page.locator(selector).first().waitFor();

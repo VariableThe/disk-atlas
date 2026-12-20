@@ -38,6 +38,17 @@ async function clickPaintedShape(page, target, shapeSelector){
   await page.mouse.click(point.x,point.y);
 }
 
+// Hash only synthetic pixels, to check the wave does not advance under either
+// OS reduced motion or the in-session motion toggle.
+function waveFrame(before){
+  const canvas=document.getElementById('wave');
+  if(!canvas||canvas.width<20)return 0;
+  const pixels=canvas.getContext('2d').getImageData(0,0,canvas.width,canvas.height).data;
+  let hash=0;
+  for(let i=3;i<pixels.length;i+=4)hash=(Math.imul(hash,16777619)^pixels[i])|0;
+  return before===undefined?hash:hash!==before;
+}
+
 let browser;
 try{
   browser=await chromium.launch({
@@ -45,10 +56,15 @@ try{
     args:['--disable-dev-shm-usage'],
   });
   const page=await browser.newPage({viewport:{width:1440,height:990},reducedMotion:'reduce'});
-  const errors=[], external=[];
+  const errors=[], external=[], fontResponses=[];
   const origin='http://127.0.0.1:'+server.address().port;
   page.on('pageerror',err=>errors.push(err.message));
   page.on('request',req=>{if(!req.url().startsWith(origin+'/'))external.push(req.url());});
+  page.on('response',response=>{
+    if(response.url()===origin+'/fonts/space-grotesk-variable.woff2'){
+      fontResponses.push({status:response.status(),mime:response.headers()['content-type']});
+    }
+  });
   await page.goto(origin);
   await page.getByRole('heading',{name:'Scan your disk.'}).waitFor();
   await page.waitForFunction(()=>{
@@ -56,40 +72,61 @@ try{
     return canvas.width>10 && canvas.height>10 &&
       canvas.getContext('2d').getImageData(0,0,canvas.width,canvas.height).data.some((value,i)=>i%4===3&&value>0);
   });
+  await page.evaluate(()=>document.fonts.ready.then(()=>null));
   const openingHeight=await page.locator('#hero').evaluate(el=>el.getBoundingClientRect().height);
   if(process.env.SCREENSHOT_DIR){
     await mkdir(process.env.SCREENSHOT_DIR,{recursive:true});
     await page.screenshot({path:process.env.SCREENSHOT_DIR+'/disk-atlas-start.png',fullPage:true});
   }
   assert(await page.getByRole('button',{name:/Scan this (device|Mac)/}).isDisabled());
-  await page.goto(origin+'/?demo=1');
+  const openingWave=await page.locator('#wave').elementHandle();
+  await page.getByRole('button',{name:'Explore demo'}).click();
   await page.getByRole('heading',{name:'Disk map',exact:true}).waitFor();
   await page.locator('.orbit-svg .orbit-sector').first().waitFor();
-  await page.waitForFunction(()=>{
-    const canvas=document.querySelector('.orbit-wave');
-    if(!canvas||canvas.width<20)return false;
-    const pixels=canvas.getContext('2d').getImageData(0,0,canvas.width,canvas.height).data;
-    let occupied=0;
-    for(let i=3;i<pixels.length;i+=4)if(pixels[i]>90)occupied++;
-    return occupied>pixels.length/4*.06;
-  });
+  await page.waitForFunction(waveFrame);
+  assert(await page.evaluate(canvas=>document.getElementById('wave')===canvas,openingWave),'a view transition reuses the same canvas');
+  await openingWave.dispose();
+  await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done))));
   if(process.env.SCREENSHOT_DIR){
     await page.screenshot({path:process.env.SCREENSHOT_DIR+'/disk-atlas-demo.png',fullPage:true});
   }
+  const field=await page.locator('#wave').evaluate(canvas=>{
+    const {left,top,width,height}=canvas.getBoundingClientRect();
+    const css=getComputedStyle(canvas);
+    const w=canvas.width,h=canvas.height;
+    const rgba=canvas.getContext('2d').getImageData(0,0,w,h).data;
+    const portions=[0,0,0,0];
+    for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+      if(rgba[(y*w+x)*4+3]<28)continue;
+      portions[0]+=Number(x<w*.17);
+      portions[1]+=Number(x>=w*.83);
+      portions[2]+=Number(y<h*.20);
+      portions[3]+=Number(y>=h*.80);
+    }
+    return {fillsViewport:left===0&&top===0&&width===innerWidth&&height===innerHeight,
+      position:css.position,events:css.pointerEvents,total:document.querySelectorAll('canvas').length,
+      portions:portions.map(n=>n/(w*h))};
+  });
+  assert(field.fillsViewport&&field.position==='fixed'&&field.events==='none'&&field.total===1);
+  assert(field.portions.every(p=>p>.004),'one visible cobalt field reaches left, right, top and bottom: '+field.portions);
   assert(await page.locator('.orbit-svg .orbit-arc-name').count()>7);
   assert(await page.locator('.orbit-svg .orbit-sector').count()>50);
   assert(await page.locator('.share-track').count()>4);
-  const surfaces=await page.evaluate(()=>{
+  const surfaces=await page.evaluate(async()=>{
+    await document.fonts.ready;
     const desktop=getComputedStyle(document.body);
     const areas=['.sidebar','.panel','.chart-frame','.orbit-frame','.atlas-side'].map(selector=>{
       const css=getComputedStyle(document.querySelector(selector));
       return css.backgroundColor==='rgba(0, 0, 0, 0)'&&
         [css.borderTopWidth,css.borderRightWidth,css.borderBottomWidth,css.borderLeftWidth].every(value=>value==='0px');
     });
-    return {background:desktop.backgroundColor,font:desktop.fontFamily,areas};
+    const loadedFont=[...document.fonts].some(face=>face.family.replace(/["']/g,'')==='Space Grotesk'&&face.status==='loaded'&&face.weight==='300 700');
+    return {background:desktop.backgroundColor,font:desktop.fontFamily,areas,loadedFont};
   });
   assert.equal(surfaces.background,'rgb(9, 10, 13)');
-  assert.equal(surfaces.font.split(',')[0].replace(/["']/g,''),'-apple-system');
+  assert.equal(surfaces.font.split(',')[0].replace(/["']/g,''),'Space Grotesk');
+  assert(surfaces.loadedFont,'the bundled variable face must really load, not just be named in CSS');
+  assert(fontResponses.some(r=>r.status===200&&r.mime==='font/woff2'));
   assert(surfaces.areas.every(Boolean),'the rail, plot and inspector must not have separate surfaces or framing');
   await page.getByText('Item details',{exact:true}).waitFor();
   assert(await page.locator('#hero').evaluate(el=>el.getBoundingClientRect().height) < openingHeight/2);
@@ -98,6 +135,10 @@ try{
   assert(mapWidth/paneWidth > .63,'the map is the primary pane');
   assert.equal(await page.getByRole('button',{name:'Choose folder'}).isDisabled(),true);
   assert.equal(await page.getByRole('button',{name:'Motion off'}).isDisabled(),true);
+  await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done))));
+  const reducedStill=await page.evaluate(waveFrame);
+  await page.waitForTimeout(160);
+  assert.equal(await page.evaluate(waveFrame),reducedStill,'OS reduced motion keeps the dither static');
   const arc=page.locator('.orbit-svg').getByRole('button',{name:/^Projects,/}).first();
   await arc.focus();
   await page.keyboard.press('ArrowDown');
@@ -126,6 +167,9 @@ try{
     await page.locator(selector).first().waitFor();
   }
   await page.getByRole('button',{name:/Find a file or folder/}).click();
+  if(process.env.SCREENSHOT_DIR){
+    await page.screenshot({path:process.env.SCREENSHOT_DIR+'/disk-atlas-search.png',fullPage:true});
+  }
   await page.getByRole('searchbox').fill('composites');
   await page.getByRole('button',{name:/^Composites/}).waitFor();
   await page.getByRole('searchbox').fill('studio-sequence');
@@ -175,6 +219,17 @@ try{
     }}};
   },sampleSnapshot());
   await native.goto(origin);
+  await native.waitForFunction(waveFrame);
+  await native.getByRole('button',{name:'Motion on'}).click();
+  await native.getByRole('button',{name:'Motion off'}).waitFor();
+  // Wait through the toggle repaint before comparing the settled image.
+  await native.waitForTimeout(120);
+  const motionStill=await native.evaluate(waveFrame);
+  await native.waitForTimeout(160);
+  assert.equal(await native.evaluate(waveFrame),motionStill,'the toggle also pauses decorative motion');
+  await native.getByRole('button',{name:'Motion off'}).click();
+  // Test a change in the painted pixels, not just the button label.
+  await native.waitForFunction(waveFrame,motionStill);
   await native.getByRole('button',{name:/Scan this (device|Mac)/}).click();
   await native.getByRole('heading',{name:'Startup disk'}).waitFor();
   await native.getByText(/Startup system and Mac Data volume/).waitFor();
@@ -193,7 +248,7 @@ try{
   assert(await native.evaluate(()=>calls.some(item=>item.command==='scan_mount'&&item.args.id===7)));
   assert(await native.evaluate(()=>calls.filter(item=>item.command==='choose_scan_root').every(item=>!Object.hasOwn(item.args,'path'))));
   assert((await native.getByText('Demo data',{exact:true}).count())===0);
-  console.log('Chromium passed: mapped pixel wave, five-level labeled rings, depth and keyboard controls, all views, global folder/file search, inspector, small window, reduced motion, no external requests and mock native scan/cancel/mount.');
+  console.log('Chromium passed: shared viewport dither, loaded local variable font, motion toggles, five-level labeled rings, depth and keyboard controls, all views, global folder/file search, inspector, small window, reduced motion, no external requests and mock native scan/cancel/mount.');
 } finally {
   await browser?.close();
   await new Promise(resolve=>server.close(resolve));

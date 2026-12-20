@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { orbitDemo, orbitLayout, orbitScene, sectorPath, PLATE } from '../frontend/orbit.mjs';
-import { platePixels } from '../frontend/plate-wave.mjs';
+import { waveGrid, quietWaveMask, wavePixels } from '../frontend/wave.mjs';
 import {
   bytes, KiB, MiB, GiB, day, createIndex, filePath, branch, stageReview,
   summaryOf, largest, searchFiles, possibleCopies, ageBand, ageGroups, chartItems, squarify, sampleSnapshot,
@@ -115,13 +115,47 @@ test('orbital preview preserves angles and contains five real hierarchy levels',
   assert.equal(Math.max(...orbitLayout(index,0,'logical',2).sectors.map(s=>s.depth)),1);
 });
 
-test('orbital plate wave paints crisp cobalt cells without obscuring the center', () => {
-  const w=136,h=115,rgba=platePixels(w,h);
-  assert.equal(rgba.length,w*h*4);
-  assert.equal(rgba[((Math.floor(h/2)*w+Math.floor(w/2))*4)+3],0);
-  let cobalt=0;
-  for(let i=0;i<rgba.length;i+=4)if(rgba[i+2]===251&&rgba[i+3]>90)cobalt++;
-  assert(cobalt>w*h*.09);
+test('whole-window dither keeps a coarse cobalt field across quadrants and bounds oversized displays', () => {
+  const grid=waveGrid(1440,990);
+  assert.deepEqual(grid,{w:240,h:165,cell:6,width:1440,height:990});
+  for(const [width,height] of [[0,0],[780,590],[7680,4320],[11309,641],[1,400000]]){
+    const {w,h,cell}=waveGrid(width,height);
+    assert(w>0&&h>0&&w*h<=60_000&&cell>=6);
+  }
+  const rgba=wavePixels(grid);
+  assert.equal(rgba.length,grid.w*grid.h*4);
+  const quadrant=[0,0,0,0];
+  for(let y=0;y<grid.h;y++)for(let x=0;x<grid.w;x++){
+    const i=(y*grid.w+x)*4;
+    if(rgba[i+3]>40){
+      assert.equal(rgba[i+2],251);
+      quadrant[Number(x>=grid.w/2)+2*Number(y>=grid.h/2)]++;
+    }
+  }
+  assert(quadrant.every(count=>count>grid.w*grid.h*.025));
+  const reuse=new Uint8ClampedArray(rgba.length);
+  assert.equal(wavePixels(grid,1.05,null,reuse),reuse);
+  assert.notDeepEqual(reuse,rgba);
+});
+
+test('dither remains visible outside controls and fades smoothly behind overlapping data', () => {
+  const grid=waveGrid(1440,990), raw=wavePixels(grid);
+  const zones=[
+    {left:140,top:200,right:350,bottom:750,quiet:.18,falloff:110},
+    {left:180,top:390,right:300,bottom:620,quiet:.24,falloff:60,ellipse:true},
+  ];
+  const quiet=quietWaveMask(grid,zones);
+  const by=(x,y)=>Math.floor(y/6)*grid.w+Math.floor(x/6);
+  assert(quiet[by(200,520)]>.17&&quiet[by(200,520)]<.19);
+  assert(quiet[by(400,520)]>quiet[by(200,520)]&&quiet[by(400,520)]<1);
+  assert.equal(quiet[by(500,520)],1);
+  const dimmed=wavePixels(grid,undefined,quiet);
+  let quieter=0;
+  for(let i=3;i<raw.length;i+=4){
+    assert(dimmed[i]<=raw[i]);
+    if(raw[i]-dimmed[i]>24)quieter++;
+  }
+  assert(quieter>160);
 });
 
 test('treemap uses valid, disjoint rectangles and preserves area', () => {

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.0
+
+- Use one continuous matte-black workspace and a full-window cobalt dither field.
+- Bundle Space Grotesk with the SIL Open Font License for local, tabular typography.
+
 ## 0.3.0
 
 - Make five-level orbital rings the default allocation view. Label larger sectors, link branch colors to measured share rows, and keep a cobalt dither field visible in the loaded map.

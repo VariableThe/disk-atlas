@@ -4,7 +4,6 @@ import {
 } from './model.mjs';
 import { atlasWave } from './wave.mjs';
 import { orbitLayout, orbitScene, orbitDemo } from './orbit.mjs';
-import { plateWave } from './plate-wave.mjs';
 
 const $ = id => document.getElementById(id);
 const invoke = window.__TAURI__?.core?.invoke;
@@ -24,10 +23,10 @@ const views = {
 const chartModes = ['Rings', 'Treemap', 'Icicle', 'Bars', 'Table'];
 const colors = ['#2561FB','#45536D','#33415B','#53637A','#374357','#55637F','#2E3C55','#465878'];
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
-let motionOff = reduced.matches;
+let motionOff = false;
 let index = null, demo = false, busy = false, canRescan = false;
 let view = 'atlas', chart = 'Rings', metric = 'allocated', folder = 0, selected = null;
-let ringLevels=5, activePlate=null;
+let ringLevels=5;
 let staged = [], pageSize = 100, query = '', minSize = 0, age = 'all', savedMounts = [];
 let notice = null;
 const selectionPanel = $('selection');
@@ -62,10 +61,22 @@ function updateMotion() {
   $('motion').setAttribute('aria-pressed',String(!inactive));
   $('motion').disabled=disabled;
   $('motion').title=disabled?'Your operating system requests reduced motion':'Toggle decorative wave motion';
-  setWave(!inactive && !index);
-  activePlate?.setMotion(!inactive);
+  wave.setMotion(!inactive);
 }
-const setWave=atlasWave($('wave'));
+function waveZones(){
+  const groups=[
+    ['.topbar',.20,36],['.side-main',.24,56],['.hero-inner',.17,70],
+    ['.status,.errors,.summary',.18,32],['.panel-head,.crumbs,.rollup-note',.21,34],
+    ['.scope-focus,.atlas-list,.selection,.orbit-readout,footer',.20,56],
+    ['.panel:not(.map-panel) #view-body',.17,46],['.orbit-outline:not(.orbit-dashed)',.34,100,true],
+  ];
+  return groups.flatMap(([selector,quiet,falloff,ellipse])=>
+    Array.from(document.querySelectorAll(selector), element=>{
+      const {left,top,right,bottom}=element.getBoundingClientRect();
+      return {left,top,right,bottom,quiet,falloff,ellipse};
+    }));
+}
+const wave=atlasWave($('wave'),waveZones);
 reduced.addEventListener?.('change',updateMotion);
 $('motion').addEventListener('click',() => { motionOff=!motionOff; updateMotion(); });
 updateMotion();
@@ -83,6 +94,7 @@ function setStatus(title, description, kind = '', controls = {}) {
     $('errors').hidden=true;
     $('errors-toggle').setAttribute('aria-expanded','false');
   }
+  wave.layout();
 }
 function snapshotStatus() {
   $('errors').replaceChildren();
@@ -188,7 +200,6 @@ function render() {
     else button.removeAttribute('aria-current');
   });
   const [title,description]=views[view];
-  activePlate?.close();activePlate=null;
   $('content').classList.toggle('map-panel',view==='atlas');
   $('view-title').textContent=title;
   $('view-description').textContent=description;
@@ -240,7 +251,7 @@ function render() {
     if(view==='age') renderAge(body);
     if(view==='review') renderReview(body);
   }
-  renderSelection();
+  renderSelection();wave.layout();
 }
 function focusCrumb(){ document.querySelector('.crumbs [aria-current]')?.focus(); }
 function drill(id, focus=false){
@@ -434,7 +445,6 @@ function interactiveSVG(node, label, action){
 function rings(){
   const layout=orbitLayout(index,folder,metric,ringLevels);
   const frame=el('div','orbit-frame');
-  const field=el('canvas','orbit-wave');field.setAttribute('aria-hidden','true');
   const graph=svgDesc(orbitScene(layout));
   graph.classList.add('orbit-svg');
   const caption=el('div','orbit-readout');
@@ -480,8 +490,7 @@ function rings(){
   }
   const hub=graph.querySelector('[data-hub]');
   if(folder!==0)interactiveSVG(hub,'Go up one folder',()=>drill(index.nodes[folder].parent,true));
-  frame.append(field,graph,caption);
-  activePlate=plateWave(field,!(motionOff||reduced.matches));
+  frame.append(graph,caption);
   return {node:frame,colors:layout.branches,preview};
 }
 function renderSearch(body){

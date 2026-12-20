@@ -10,6 +10,7 @@
   <link rel="stylesheet" href="./styles.css">
 </head>
 <body>
+  <canvas id="wave" class="app-wave" aria-hidden="true"></canvas>
   <header class="topbar">
     <a class="skip-link" href="#main">Skip to content</a>
     <div class="brand"><img src="./atlas.svg" aria-hidden="true" alt="" width="28" height="28"><strong>Disk Atlas</strong></div>
@@ -37,7 +38,6 @@
 
     <main id="main" tabindex="-1">
       <section id="hero" class="hero" aria-labelledby="hero-title">
-        <canvas id="wave" aria-hidden="true"></canvas><div class="hero-mask" aria-hidden="true"></div>
         <div class="hero-inner">
           <h1 id="hero-title">Scan your disk.</h1>
           <p id="hero-copy">Open a folder or start at the startup root. Nothing is uploaded or deleted.</p>

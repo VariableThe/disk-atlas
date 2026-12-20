@@ -1,4 +1,11 @@
 /* One dark surface. The wave and allocation rings are the visual hierarchy. */
+@font-face{
+  font-family:"Space Grotesk";
+  src:url("./fonts/space-grotesk-variable.woff2") format("woff2");
+  font-style:normal;
+  font-weight:300 700;
+  font-display:swap;
+}
 :root{
   color-scheme:dark;
   --void:#090a0d;
@@ -8,13 +15,14 @@
   --blue:#2561fb;
   --cobalt-text:#8babff;
   --tool:#151923;
-  --text:-apple-system,BlinkMacSystemFont,"SF Pro Text",Inter,"Noto Sans","Liberation Sans",sans-serif;
-  --display:-apple-system,BlinkMacSystemFont,"SF Pro Display",Inter,"Noto Sans","Liberation Sans",sans-serif;
+  --text:"Space Grotesk",-apple-system,BlinkMacSystemFont,"Noto Sans","Liberation Sans",sans-serif;
+  --display:var(--text);
   --mono:"SFMono-Regular","JetBrains Mono","Noto Sans Mono","Liberation Mono",ui-monospace,monospace;
 }
 *{box-sizing:border-box}
 [hidden]{display:none!important}
-body{margin:0;background:var(--void);color:var(--ink);font:13px/1.5 var(--text)}
+body{margin:0;min-height:100vh;isolation:isolate;background:var(--void);color:var(--ink);font:13px/1.5 var(--text)}
+.app-wave{position:fixed;inset:0;z-index:-1;display:block;width:100%;height:100%;pointer-events:none;image-rendering:pixelated}
 button,input,select{font:inherit;color:inherit}
 button{cursor:pointer}
 button:disabled{opacity:.44;cursor:not-allowed}
@@ -24,7 +32,7 @@ a{color:var(--cobalt-text)}
 kbd{font:11px var(--mono);color:var(--muted)}
 .topbar{height:57px;display:grid;grid-template-columns:149px minmax(164px,365px) 1fr;align-items:center;gap:18px;padding:0 24px}
 .brand{display:flex;align-items:center;gap:10px;font-size:15px;letter-spacing:-.024em;white-space:nowrap}
-.brand strong{font-weight:620}
+.brand strong{font-weight:620;letter-spacing:-.035em}
 .brand img{width:26px;height:26px}
 .top-right{display:flex;justify-content:flex-end;align-items:center;gap:17px}
 .mode{display:inline-flex;align-items:center;gap:6px;white-space:nowrap;color:var(--muted);font-size:11px}
@@ -52,16 +60,13 @@ kbd{font:11px var(--mono);color:var(--muted)}
 .full-action{margin:6px 0 0 4px}
 main{min-width:0;padding:9px clamp(17px,2.2vw,38px) 0 12px}
 .hero{position:relative;isolation:isolate;overflow:hidden;display:flex;align-items:center;min-height:min(510px,74vh);background:transparent;border:0}
-.hero canvas,.hero-mask{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
-.hero canvas{z-index:-2;image-rendering:pixelated}
-.hero-mask{z-index:-1;background:linear-gradient(90deg,var(--void) 4%,#090a0df2 24%,#090a0d58 54%,#090a0d0c 90%),linear-gradient(0deg,var(--void),#090a0d00 18%,#090a0d00 86%,var(--void))}
 .hero-inner{padding:clamp(23px,3.4vw,53px) 0;max-width:710px;width:100%}
-.hero h1{font-family:var(--display);font-size:clamp(33px,4.15vw,61px);line-height:1.03;letter-spacing:-.052em;font-weight:630;margin-bottom:11px}
+.hero h1{font-family:var(--display);font-size:clamp(33px,4.15vw,61px);line-height:1.03;letter-spacing:-.047em;font-weight:630;margin-bottom:11px}
 #hero-copy{max-width:390px;font-size:14px;color:#b6c2d6}
 .actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:20px}
 .scope-hint{margin-top:12px;color:var(--muted);font-size:11px}
 .hero.has-map{display:block;min-height:0;overflow:visible}
-.hero.has-map canvas,.hero.has-map .hero-mask,.hero.has-map #hero-copy{display:none}
+.hero.has-map #hero-copy{display:none}
 .hero.has-map .hero-inner{max-width:none;padding:2px 0 9px;display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"title actions" "scope actions";column-gap:15px;align-items:center}
 .hero.has-map h1{font-size:clamp(29px,3vw,42px);margin:0;grid-area:title;font-weight:610;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .hero.has-map .scope-hint{grid-area:scope;margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -109,7 +114,7 @@ main{min-width:0;padding:9px clamp(17px,2.2vw,38px) 0 12px}
 .chart-frame,.chart-frame.chart-plate{display:flex;flex-direction:column;justify-content:center;min-width:0;padding:0;border:0;background:transparent}
 .atlas-side{min-width:0;display:flex;flex-direction:column;background:transparent;border:0;padding:18px 0 1px 3px}
 .scope-focus{padding:1px 0 13px}
-.scope-focus h3{font-family:var(--display);font-size:19px;letter-spacing:-.034em;font-weight:580}
+.scope-focus h3{font-family:var(--display);font-size:20px;letter-spacing:-.038em;font-weight:590}
 .scope-focus p{color:var(--muted);font-size:11px;margin-top:1px}
 .atlas-side .atlas-list{padding-bottom:4px}
 .atlas-side .selection{margin:15px 0 0;padding:8px 0 5px;display:block;min-height:63px;background:transparent;border:0}
@@ -117,7 +122,6 @@ main{min-width:0;padding:9px clamp(17px,2.2vw,38px) 0 12px}
 .selection-placeholder strong{font-size:12px;font-weight:520}
 .selection-placeholder p{font-size:11px;color:var(--muted)}
 .orbit-frame{position:relative;isolation:isolate;min-width:0;overflow:hidden;display:flex;flex-direction:column;align-items:center;justify-content:center;height:clamp(418px,65vh,708px);background:transparent}
-.orbit-wave{z-index:-1;position:absolute;inset:0;width:100%;height:100%;image-rendering:pixelated;pointer-events:none}
 .orbit-svg{width:100%;height:calc(100% - 29px);display:block;overflow:visible}
 .orbit-sector[role=button],.orbit-hub[role=button]{cursor:pointer}
 .orbit-shape{stroke:#080b10;stroke-width:.53;stroke-linejoin:round}
@@ -136,7 +140,7 @@ main{min-width:0;padding:9px clamp(17px,2.2vw,38px) 0 12px}
 .orbit-disc{fill:#0d111b;stroke:#465983;stroke-width:.9}
 .orbit-measure,.orbit-total,.orbit-dir{text-anchor:middle;pointer-events:none}
 .orbit-measure{fill:#a6b5d1;font:11px var(--text)}
-.orbit-total{fill:#f1f4fb;font:610 28px var(--display);font-variant-numeric:tabular-nums lining-nums;letter-spacing:-.05em}
+.orbit-total{fill:#f1f4fb;font:620 28px var(--display);font-variant-numeric:tabular-nums lining-nums;letter-spacing:-.045em}
 .orbit-dir{fill:#9aaac7;font:10px var(--text)}
 .orbit-readout{width:100%;min-height:28px;display:flex;gap:12px;justify-content:space-between;align-items:center;padding:4px 1px;color:#a2b0ca;background:transparent;font-size:11px}
 .orbit-readout strong{color:#c4cee0;font-weight:520;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

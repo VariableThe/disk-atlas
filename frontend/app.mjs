@@ -4,11 +4,16 @@ import {
 } from './model.mjs';
 import { atlasWave } from './wave.mjs';
 import { orbitLayout, orbitScene, orbitDemo } from './orbit.mjs';
+import { DEFAULT_PREFS, MAP_VIEWS, PALETTES, TEXTURES, readPreferences, savePreferences, validatePreferences } from './preferences.mjs';
 
 const $ = id => document.getElementById(id);
 const invoke = window.__TAURI__?.core?.invoke;
 const native = typeof invoke === 'function';
 const isMac = /Mac/.test(navigator.platform || navigator.userAgent);
+if(native&&isMac){
+  document.body.classList.add('mac-overlay');
+  for(const id of ['titlebar-brand','titlebar-drag'])$(id).setAttribute('data-tauri-drag-region','');
+}
 $('device-label').textContent = isMac ? 'Scan this Mac' : 'Scan this device';
 const svgNS = 'http://www.w3.org/2000/svg';
 const views = {
@@ -20,12 +25,16 @@ const views = {
   review: ['Review list', 'Keep track of files and folders to inspect. Nothing is deleted.'],
   mounts: ['Tailscale mounts', 'Scan a remote share that your computer has already mounted.'],
 };
-const chartModes = ['Rings', 'Treemap', 'Icicle', 'Bars', 'Table'];
-const colors = ['#2561FB','#45536D','#33415B','#53637A','#374357','#55637F','#2E3C55','#465878'];
+const paletteFill=['#45536D','#33415B','#53637A','#374357','#55637F','#2E3C55','#465878'];
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
-let motionOff = false;
+let defaults=readPreferences();
+const palette=()=>PALETTES[defaults.accent];
+function chartColor(index){
+  const slot=index%(paletteFill.length+1);
+  return slot===0?palette().accent:paletteFill[slot-1];
+}
 let index = null, demo = false, busy = false, canRescan = false;
-let view = 'atlas', chart = 'Rings', metric = 'allocated', folder = 0, selected = null;
+let view = 'atlas', chart = defaults.map, metric = defaults.metric, folder = 0, selected = null;
 let ringLevels=5;
 let staged = [], pageSize = 100, query = '', minSize = 0, age = 'all', savedMounts = [];
 let notice = null;
@@ -56,7 +65,7 @@ function empty(title, info) {
 function readableCount(n) { return Number(n).toLocaleString('en'); }
 function updateMotion() {
   const disabled = reduced.matches;
-  const inactive=motionOff||disabled;
+  const inactive=defaults.motion==='paused'||disabled;
   $('motion').textContent=inactive?'Motion off':'Motion on';
   $('motion').setAttribute('aria-pressed',String(!inactive));
   $('motion').disabled=disabled;
@@ -80,8 +89,58 @@ function waveZones(){
 }
 const wave=atlasWave($('wave'),waveZones);
 reduced.addEventListener?.('change',updateMotion);
-$('motion').addEventListener('click',() => { motionOff=!motionOff; updateMotion(); });
-updateMotion();
+$('motion').addEventListener('click',()=>changePreferences({motion:defaults.motion==='paused'?'system':'paused'}));
+
+function applyAppearance(){
+  const accent=palette(),css=document.documentElement.style;
+  css.setProperty('--blue',accent.accent);
+  css.setProperty('--accent-hover',accent.hover);
+  css.setProperty('--cobalt-text',accent.focus);
+  css.setProperty('--accent-value',accent.value);
+  wave.setAppearance(accent.wave,TEXTURES[defaults.texture]);
+  updateMotion();
+}
+function syncSettings(){
+  for(const input of $('settings-accents').querySelectorAll('input'))input.checked=input.value===defaults.accent;
+  for(const key of ['texture','motion','map','metric'])$('setting-'+key).value=defaults[key];
+}
+function changePreferences(patch,reset=false){
+  const previous=defaults;
+  defaults=validatePreferences(reset?DEFAULT_PREFS:{...previous,...patch});
+  const saved=savePreferences(defaults);
+  $('settings-note').textContent=saved?'Saved on this device.':'Applied for this session. Storage is unavailable.';
+  if(defaults.accent!==previous.accent||defaults.texture!==previous.texture)applyAppearance();
+  else if(defaults.motion!==previous.motion)updateMotion();
+  if(reset||defaults.map!==previous.map)chart=defaults.map;
+  if(reset||defaults.metric!==previous.metric)metric=defaults.metric;
+  syncSettings();
+  if(index&&(reset||defaults.accent!==previous.accent||defaults.map!==previous.map||defaults.metric!==previous.metric))render();
+}
+function openSettings(){
+  const dialog=$('settings-dialog');
+  if(!dialog.open){syncSettings();dialog.showModal();}
+}
+function setUpSettings(){
+  for(const [id,accent] of Object.entries(PALETTES)){
+    const option=el('label','accent-preset');
+    const input=el('input');input.type='radio';input.name='accent';input.value=id;
+    const chip=el('span','accent-card'),swatch=el('i');
+    swatch.style.backgroundColor=accent.accent;swatch.setAttribute('aria-hidden','true');
+    chip.append(swatch,el('span','',accent.name));option.append(input,chip);
+    $('settings-accents').append(option);
+  }
+  for(const map of MAP_VIEWS){
+    const opt=el('option','',map);opt.value=map;$('setting-map').append(opt);
+  }
+  $('settings-open').addEventListener('click',openSettings);
+  $('settings-form').addEventListener('change',({target})=>{
+    if(Object.hasOwn(DEFAULT_PREFS,target.name))changePreferences({[target.name]:target.value});
+  });
+  $('settings-reset').addEventListener('click',()=>changePreferences({},true));
+  $('settings-dialog').addEventListener('close',()=>$('settings-open').focus());
+  syncSettings();applyAppearance();
+}
+setUpSettings();
 
 function setStatus(title, description, kind = '', controls = {}) {
   $('status').hidden=!title;
@@ -92,14 +151,17 @@ function setStatus(title, description, kind = '', controls = {}) {
   $('cancel').disabled=!!controls.cancelling;
   $('cancel').textContent=controls.cancelling?'Stopping…':'Cancel scan';
   $('errors-toggle').hidden=!controls.warnings;
-  if (!controls.warnings) {
-    $('errors').hidden=true;
-    $('errors-toggle').setAttribute('aria-expanded','false');
-  }
+  if(!controls.warnings)setScanNotes(false);
+  wave.layout();
+}
+function setScanNotes(show,returnFocus=false){
+  $('errors').hidden=!show;
+  $('errors-toggle').setAttribute('aria-expanded',String(show));
+  if(returnFocus&&!$('errors-toggle').hidden)$('errors-toggle').focus();
   wave.layout();
 }
 function snapshotStatus() {
-  $('errors').replaceChildren();
+  $('scan-notes-list').replaceChildren();
   if (notice) {
     setStatus(notice.title, notice.description, 'warn');
     return;
@@ -113,9 +175,9 @@ function snapshotStatus() {
   const scope = s.scope==='home'?'Your current macOS Home only':s.scope==='device'
     ? (s.startup_data?'Startup system and Mac Data volume':'Startup root filesystem')+homeCoverage
     : 'Selected folder and its filesystem';
-  const coverage = scope+'. '+readableCount(s.examined ?? index.nodes.length)+' entries examined.';
-  const notesText = notes ? ' '+readableCount(notes)+' skipped or unreadable.' : '';
-  const privacy=mac?' Protected locations stay unopened. Use Choose folder for a specific location.':'';
+  const coverage=scope+' · '+readableCount(s.examined ?? index.nodes.length)+' checked';
+  const notesText=notes?' · '+readableCount(notes)+' skipped or unreadable':'';
+  const privacy=mac?' · Protected folders left unopened':'';
   const rollupText = s.unindexed ? ' '+readableCount(s.unindexed)+' entries counted in totals but not listed individually.' : '';
   const labels={
     partial:mac?.excluded?'Limited scan':'Partial scan',cancelled:'Scan cancelled',safety_limit:'Scan reached a safety limit',
@@ -123,17 +185,17 @@ function snapshotStatus() {
   };
   const heading=labels[s.completion]||'Scan notes';
   const detail=s.completion==='safety_limit'?' Choose a smaller starting folder for full coverage.':'';
-  setStatus(heading,coverage+notesText+rollupText+privacy+detail,s.completion!=='complete'||s.errors?'warn':'',{warnings:s.warnings?.length>0});
+  setStatus(heading,coverage+notesText+privacy+'.'+rollupText+detail,s.completion!=='complete'||s.errors?'warn':'',{warnings:s.warnings?.length>0});
   for(const item of s.warnings??[]){
-    $('errors').append(el('p','',item.reason+' · '+filePath(index,item.node)));
+    $('scan-notes-list').append(el('p','',item.reason+' · '+filePath(index,item.node)));
   }
-  if(notes>(s.warnings?.length??0)) $('errors').append(el('p','', 'Showing a sample of scan notes.'));
-  if(mac)$('errors').append(el('p','','Automatic scans leave Desktop, Documents, Downloads, user Library, Trash, iCloud data and protected photo libraries out. Other profiles and extra mounts are left out. Existing macOS permissions still apply to a chosen folder.'));
+  if(notes>(s.warnings?.length??0)) $('scan-notes-list').append(el('p','', 'Showing a sample of scan notes.'));
+  if(mac)$('scan-notes-list').append(el('p','','Automatic scans leave Desktop, Documents, Downloads, user Library, Trash, iCloud data and protected photo libraries out. Other profiles and extra mounts are left out. Existing macOS permissions still apply to a chosen folder.'));
 }
 function setData(snapshot, isDemo=false) {
   index=createIndex(snapshot);
   demo=isDemo; folder=0; selected=null; staged=[]; pageSize=100; age='all';
-  view='atlas'; notice=null;
+  view='atlas'; chart=defaults.map; metric=defaults.metric; notice=null;
   render(); snapshotStatus(); updateMotion();
 }
 function refreshTop() {
@@ -231,7 +293,7 @@ function render(depthChange=null) {
     body.append(empty('No disk loaded','Choose a local folder, or open the demo to try out the maps.'));
   }else{
     if(view==='atlas'){
-      controls.append(segment('Visualization',chartModes.map(mode=>[mode,mode]),chart,m=>{
+      controls.append(segment('Visualization',MAP_VIEWS.map(mode=>[mode,mode]),chart,m=>{
         chart=m; render();
         controls.querySelector('[aria-label="Visualization"] [aria-pressed="true"]')?.focus();
       }));
@@ -390,7 +452,7 @@ function renderAtlas(body,depthChange){
   region.append(canvas,side);
   body.append(region);
 }
-function tile(item, i, color=colors[i%colors.length]){
+function tile(item, i, color=chartColor(i)){
   const button=btn('',()=>{ if(item.id!=null) chooseNode(item.id,true); },'tile');
   button.disabled=item.id==null;
   if(item.id==null) button.classList.add('tile-summary');
@@ -419,7 +481,7 @@ function icicle(items){
     let offset=0;
     for(const [i,item] of sub.entries()){
       const w=item.value/total*width, x=left+offset;
-      const tone=shade??colors[i%colors.length];
+      const tone=shade??chartColor(i);
       const button=tile(item,i,tone);
       Object.assign(button.style,{left:x+'%',top:depth*33.333+'%',width:'calc('+w+'% - 2px)',height:'calc(33.333% - 2px)'});
       if(w<12) button.classList.add('micro');
@@ -443,7 +505,7 @@ function bars(items){
     const progress=el('span','chartbar-track');
     const ink=el('i');
     ink.style.width=(100*item.value/items[0].value)+'%';
-    ink.style.backgroundColor=colors[i%colors.length];
+    ink.style.backgroundColor=chartColor(i);
     progress.append(ink);
     button.append(el('span','',item.name),progress,el('span','',bytes(item.value)));
     frame.append(button);
@@ -463,9 +525,9 @@ function interactiveSVG(node, label, action){
   node.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();action();}});
 }
 function rings(depthChange){
-  const layout=orbitLayout(index,folder,metric,ringLevels);
+  const layout=orbitLayout(index,folder,metric,ringLevels,palette().accent);
   const frame=el('div','orbit-frame');
-  if(depthChange&&!motionOff&&!reduced.matches)frame.dataset.depthChange=depthChange;
+  if(depthChange&&defaults.motion!=='paused'&&!reduced.matches)frame.dataset.depthChange=depthChange;
   const graph=svgDesc(orbitScene(layout));
   graph.classList.add('orbit-svg');
   const caption=el('div','orbit-readout');
@@ -700,16 +762,20 @@ $('cancel').addEventListener('click',async()=>{
   try{$('cancel').disabled=true;await invoke('cancel_scan');}
   catch(error){$('cancel').disabled=false;setStatus('Could not stop scan',String(error),'warn',{cancel:true});}
 });
-$('errors-toggle').addEventListener('click',()=>{
-  const show=$('errors').hidden;
-  $('errors').hidden=!show;
-  $('errors-toggle').setAttribute('aria-expanded',String(show));
-});
+$('errors-toggle').addEventListener('click',()=>setScanNotes($('errors').hidden));
+$('errors-dismiss').addEventListener('click',()=>setScanNotes(false,true));
 $('nav').addEventListener('click',event=>{
   const b=event.target.closest('[data-view]');
   if(b)selectView(b.dataset.view);
 });
 document.addEventListener('keydown',event=>{
+  if($('settings-dialog').open)return;
+  if((event.metaKey||event.ctrlKey)&&event.key===','){
+    event.preventDefault();openSettings();return;
+  }
+  if(event.key==='Escape'&&!$('errors').hidden&&$('errors').contains(document.activeElement)){
+    event.preventDefault();setScanNotes(false,true);return;
+  }
   if(event.key==='/'&&index&&!['INPUT','TEXTAREA','SELECT'].includes(document.activeElement.tagName)){
     event.preventDefault();selectView('search');$('search-input')?.focus();
   }

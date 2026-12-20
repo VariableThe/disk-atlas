@@ -62,8 +62,9 @@ export function quietWaveMask(grid,regions){
   return gain;
 }
 
-export function wavePixels(grid,phase=.85,quiet=null,out=new Uint8ClampedArray(grid.w*grid.h*4),marks=null){
+export function wavePixels(grid,phase=.85,quiet=null,out=new Uint8ClampedArray(grid.w*grid.h*4),marks=null,inks=null){
   const {w,h}=grid;
+  const square=inks?.square??SQUARE_BLUE,echo=inks?.echo??ECHO_BLUE;
   out.fill(0);
   marks?.fill(0);
   for(let x=0;x<w;x++){
@@ -100,7 +101,7 @@ export function wavePixels(grid,phase=.85,quiet=null,out=new Uint8ClampedArray(g
       const round=dotMix>dotGate;
       const toneGate=(BAYER[((x+2)&3)+((y+1)&3)*4]+.5)/16;
       const tone=Math.min(3,Math.floor(3*clamp((energy-.12)/.64)+toneGate));
-      const [red,green,blue]=(round?ECHO_BLUE:SQUARE_BLUE)[tone];
+      const [red,green,blue]=(round?echo:square)[tone];
       const cell=y*w+x,rgba=cell*4,e2=energy*energy;
       const ink=6+163*energy-17*e2*e2*energy;
       if(round&&marks)marks[cell]=energy<.42?1:energy<.64?2:3;
@@ -138,15 +139,15 @@ export function rasterizeWave(grid,rgba,marks,out){
 
 export function atlasWave(canvas,measureZones){
   const ctx=canvas.getContext('2d');
-  if(!ctx)return {setMotion(){},layout(){}};
-  let enabled=false,dirty=true,grid=null,gain=null,frame=0,last=0,phase=.85,image=null,colors=null,marks=null;
+  if(!ctx)return {setMotion(){},setAppearance(){},layout(){}};
+  let enabled=false,dirty=true,grid=null,gain=null,frame=0,last=0,phase=.85,image=null,colors=null,marks=null,inks=null,strength=1;
   function layout(){
     dirty=true;
-    if(frame===0&&!document.hidden)frame=requestAnimationFrame(draw);
+    if(frame===0&&strength>0&&!document.hidden)frame=requestAnimationFrame(draw);
   }
   function draw(timestamp){
     frame=0;
-    if(document.hidden)return;
+    if(document.hidden||strength===0)return;
     const relayout=dirty;
     if(relayout){
       const {width,height}=canvas.getBoundingClientRect();
@@ -164,7 +165,7 @@ export function atlasWave(canvas,measureZones){
     const animate=enabled&&(!last||timestamp-last>=FRAME_MS);
     if(relayout||animate){
       if(animate){phase+=last?Math.min(.028,(timestamp-last)*DRIFT_PER_MS):0;last=timestamp;}
-      wavePixels(grid,phase,gain,colors,marks);
+      wavePixels(grid,phase,gain,colors,marks,inks);
       rasterizeWave(grid,colors,marks,image.data);
       ctx.putImageData(image,0,0);
     }
@@ -185,5 +186,14 @@ export function atlasWave(canvas,measureZones){
   return {
     layout,
     setMotion(on){enabled=!!on;last=0;layout();},
+    setAppearance(nextInks,opacity){
+      inks=nextInks;
+      strength=opacity;
+      canvas.style.opacity=String(strength);
+      canvas.hidden=strength===0;
+      if(frame)cancelAnimationFrame(frame);
+      frame=0;last=0;
+      layout();
+    },
   };
 }

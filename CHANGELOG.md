@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.3
+
+- Place the native macOS traffic lights inside the dark app header; Linux keeps its existing title bar.
+- Close and reopen scan details without dismissing scan limits or errors.
+- Save local preferences for accent color, dither, motion and the default map and size display.
+
 ## 0.4.2
 
 - Include the current local Home once in startup-disk results and add a separate Home scan.

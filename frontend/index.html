@@ -13,9 +13,17 @@
   <canvas id="wave" class="app-wave" aria-hidden="true"></canvas>
   <header class="topbar">
     <a class="skip-link" href="#main">Skip to content</a>
-    <div class="brand"><img src="./atlas.svg" aria-hidden="true" alt="" width="28" height="28"><strong>Disk Atlas</strong></div>
+    <div class="brand" id="titlebar-brand"><img src="./atlas.svg" aria-hidden="true" alt="" width="28" height="28" draggable="false"><strong>Disk Atlas</strong></div>
     <button id="global-find" type="button" class="global-find" disabled><svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="6.7" cy="6.7" r="4.1" stroke="currentColor" stroke-width="1.3"/><path d="m10 10 3.4 3.4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg><span>Find a file or folder</span><kbd>/</kbd></button>
-    <div class="top-right"><button id="motion" type="button" class="quiet motion">Motion on</button><span id="mode" class="mode"><i></i> Read-only</span></div>
+    <div id="titlebar-drag" class="titlebar-drag" aria-hidden="true"></div>
+    <div class="top-right">
+      <span id="mode" class="mode"><i></i> Read-only</span>
+      <button id="motion" type="button" class="quiet motion">Motion on</button>
+      <button id="settings-open" class="quiet settings-toggle" type="button" aria-haspopup="dialog" aria-controls="settings-dialog" aria-label="Settings">
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M2 4h12M2 8h12M2 12h12" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/><circle cx="6" cy="4" r="1.5" fill="currentColor"/><circle cx="10" cy="8" r="1.5" fill="currentColor"/><circle cx="5" cy="12" r="1.5" fill="currentColor"/></svg>
+        <span>Settings</span>
+      </button>
+    </div>
   </header>
   <div class="shell">
     <aside class="sidebar" aria-label="Explorer">
@@ -53,9 +61,12 @@
 
       <div id="status" class="status" role="status" aria-live="polite" hidden>
         <span id="status-icon" aria-hidden="true"></span><div><strong id="status-title"></strong><p id="status-description"></p></div>
-        <button id="cancel" type="button" class="quiet" hidden>Cancel scan</button><button id="errors-toggle" type="button" class="quiet" aria-expanded="false" hidden>Details</button>
+        <button id="cancel" type="button" class="quiet" hidden>Cancel scan</button><button id="errors-toggle" type="button" class="quiet" aria-controls="errors" aria-expanded="false" hidden>Details</button>
       </div>
-      <section id="errors" class="errors" aria-label="Scan notes" hidden></section>
+      <section id="errors" class="errors" aria-labelledby="scan-notes-title" hidden>
+        <div class="scan-notes-head"><h3 id="scan-notes-title">Scan details</h3><button id="errors-dismiss" class="quiet" type="button">Dismiss details</button></div>
+        <div id="scan-notes-list" class="scan-notes-list"></div>
+      </section>
 
       <section id="summary" class="summary" aria-label="Scan totals" hidden></section>
 
@@ -70,6 +81,40 @@
       <footer><span><i></i> Local metadata only</span><span id="file-foot">No scan active</span></footer>
     </main>
   </div>
+  <dialog id="settings-dialog" class="settings-dialog" aria-labelledby="settings-title">
+    <form id="settings-form" method="dialog">
+      <div class="settings-head">
+        <div><h2 id="settings-title">Settings</h2><p>Make Disk Atlas yours.</p></div>
+        <button class="quiet settings-done" id="settings-done" value="done" autofocus>Done</button>
+      </div>
+      <fieldset class="settings-group">
+        <legend>Accent color</legend>
+        <div class="settings-swatches" id="settings-accents"></div>
+      </fieldset>
+      <fieldset class="settings-group settings-lines">
+        <legend>Appearance</legend>
+        <label class="setting-row" for="setting-texture"><span><strong>Background texture</strong><small>The dither and halftone behind the map.</small></span>
+          <select id="setting-texture" name="texture">
+            <option value="dither">Dithered</option><option value="soft">Soft dither</option><option value="flat">Flat black</option>
+          </select>
+        </label>
+        <label class="setting-row" for="setting-motion"><span><strong>Motion</strong><small>System reduced motion always takes priority.</small></span>
+          <select id="setting-motion" name="motion"><option value="system">Follow system</option><option value="paused">Pause animations</option></select>
+        </label>
+      </fieldset>
+      <fieldset class="settings-group settings-lines">
+        <legend>Map defaults</legend>
+        <label class="setting-row" for="setting-map"><span><strong>Visualization</strong><small>Which map to open for a new scan.</small></span><select id="setting-map" name="map"></select></label>
+        <label class="setting-row" for="setting-metric"><span><strong>Size display</strong><small>Actual disk blocks or logical file sizes.</small></span>
+          <select id="setting-metric" name="metric"><option value="allocated">On disk</option><option value="logical">Logical</option></select>
+        </label>
+      </fieldset>
+      <div class="settings-foot">
+        <button id="settings-reset" class="quiet" type="button">Reset to defaults</button>
+        <span aria-live="polite" id="settings-note">Preferences stay on this device.</span>
+      </div>
+    </form>
+  </dialog>
   <script type="module" src="./app.mjs"></script>
 </body>
 </html>

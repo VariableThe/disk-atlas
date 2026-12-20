@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { orbitDemo, orbitLayout, orbitScene, sectorPath, PLATE } from '../frontend/orbit.mjs';
+import { platePixels } from '../frontend/plate-wave.mjs';
 import {
   bytes, KiB, MiB, GiB, day, createIndex, filePath, branch, stageReview,
   summaryOf, largest, searchFiles, possibleCopies, ageBand, ageGroups, chartItems, squarify, sampleSnapshot,
@@ -88,6 +90,38 @@ test('overflow contributes to visible chart area, not searchable files or copies
   assert.equal(chart.reduce((total,item)=>total+item.value,0),snapshot.nodes[0].logical);
   assert.equal(searchFiles(index,'Unindexed','logical').length,0);
   assert.equal(possibleCopies(index).length,1);
+});
+
+test('orbital preview preserves angles and contains five real hierarchy levels', () => {
+  const index=createIndex(orbitDemo());
+  const layout=orbitLayout(index,0,'logical',5);
+  const highest=Math.max(...layout.sectors.map(item=>item.depth));
+  const first=layout.sectors.filter(item=>item.depth===0);
+  const sum=first.reduce((total,s)=>total+s.last-s.first,0);
+  assert.equal(highest,4);
+  assert(Math.abs(sum-2*Math.PI)<1e-7);
+  for(const s of first)assert(Math.abs((s.last-s.first)/(2*Math.PI)-s.value/index.nodes[0].logical)<1e-9);
+  assert(layout.sectors.length<560);
+  assert(layout.sectors.filter(s=>s.label).length>8);
+  const map=new Map(layout.sectors.map(s=>[s.key,s]));
+  for(const s of layout.sectors.filter(s=>s.depth)){
+    const parent=map.get(s.parentKey);
+    assert(parent.first-1e-10<=s.first&&parent.last+1e-10>=s.last);
+    assert(s.outer<=PLATE.outer+1e-10);
+    assert.equal(s.branch,parent.branch);
+  }
+  assert(!sectorPath(0,2*Math.PI,20,30).includes('NaN'));
+  assert.equal(orbitScene(layout).tag,'svg');
+  assert.equal(Math.max(...orbitLayout(index,0,'logical',2).sectors.map(s=>s.depth)),1);
+});
+
+test('orbital plate wave paints crisp cobalt cells without obscuring the center', () => {
+  const w=136,h=115,rgba=platePixels(w,h);
+  assert.equal(rgba.length,w*h*4);
+  assert.equal(rgba[((Math.floor(h/2)*w+Math.floor(w/2))*4)+3],0);
+  let cobalt=0;
+  for(let i=0;i<rgba.length;i+=4)if(rgba[i+2]===251&&rgba[i+3]>90)cobalt++;
+  assert(cobalt>w*h*.09);
 });
 
 test('treemap uses valid, disjoint rectangles and preserves area', () => {

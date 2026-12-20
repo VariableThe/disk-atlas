@@ -1,10 +1,10 @@
 # Visual and technical design
 
-Disk Atlas should feel like a filesystem instrument, not a marketing page. The startup view pairs a direct scan action with a cobalt pixel wave. The loaded workspace uses graphite (`#0D1016`, `#131820`) and one bright brand ink (`#2561FB`): a compact navigation rail, a strip of real totals, and a single wide map alongside its rows and selection. System UI type is used for labels; tabular monospace distinguishes byte counts and paths. No decorative statistics or step numbers.
+The layout treats the scan like an allocation chart on a drawing board: pale tool chrome, a deep navy plate, and a bright cobalt pixel wave outside the numbers. Folders and files use sentence-case real names, not decorative labels. The side panel aligns size and percentage by row and uses the same branch colors as the chart.
 
-A low-resolution Canvas makes the original wave draw in 6 CSS px squares. It runs at a 24 FPS cap, honors reduced motion and becomes a static detail in the toolbar once a map is shown. No other ambient animation is required. [Frontend Design](https://github.com/anthropics/skills/tree/main/skills/frontend-design) provided a review rubric, not code or assets.
+Rings is the default plot. Angular extent encodes bytes and each radial lane is one level of the actual tree. Wider sectors can display their names on curved paths. The center stays stable as a total and becomes an up control after drilling into a folder. Each top-level branch maintains its hue across deeper records and its linked contents row. A bounded render groups small entries into muted sectors; making an index compact or selecting fewer levels never changes the measured totals. The controls allow one to five levels. Arrow keys move across segments and into/out of their parent level. The right-hand list has the same navigation without requiring use of the graph.
 
-[Linux Disk Atlas](https://github.com/mikeholp87/disk-atlas), [GNOME Disk Usage Analyzer](https://apps.gnome.org/Baobab/) and [DaisyDisk](https://daisydiskapp.com/guide/) informed the choice of familiar features. No code or assets from them were copied.
+An ordered dither field uses approximately 5 px cells at the perimeter of the active plot, caps rendering at 22 FPS and stops animating when the view is hidden or motion is disabled. The center and arc labels remain unobstructed. The original startup wave is independent from that plate. [Frontend Design](https://github.com/anthropics/skills/tree/main/skills/frontend-design) served as a design critique rubric, not code or assets. No reference image was copied into the product.
 
 ## Licensed Dither Wave
 

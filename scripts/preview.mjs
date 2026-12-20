@@ -6,6 +6,7 @@ const files = {
   '/index.html':'text/html; charset=utf-8', '/styles.css':'text/css; charset=utf-8',
   '/app.mjs':'text/javascript; charset=utf-8', '/model.mjs':'text/javascript; charset=utf-8',
   '/wave.mjs':'text/javascript; charset=utf-8', '/atlas.svg':'image/svg+xml',
+  '/orbit.mjs':'text/javascript; charset=utf-8', '/plate-wave.mjs':'text/javascript; charset=utf-8',
 };
 
 export async function preview(port = 4173) {

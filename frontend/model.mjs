@@ -92,6 +92,16 @@ export function searchFiles(index, query, metric, min = 0) {
   });
 }
 
+export function searchEntries(index, query, metric, min = 0) {
+  const tokens=query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if(!tokens.length)return searchFiles(index,'',metric,min);
+  return index.nodes.map((_,id)=>id).filter(id=>{
+    const node=index.nodes[id];
+    if(id===0||node.kind==='skipped'||node[metric]<min)return false;
+    return tokens.every(word=>filePath(index,id).toLowerCase().includes(word));
+  }).sort((a,b)=>index.nodes[b][metric]-index.nodes[a][metric]||a-b);
+}
+
 export function possibleCopies(index) {
   const bySize = new Map();
   for (const id of index.files) {

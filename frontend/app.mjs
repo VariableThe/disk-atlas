@@ -1,8 +1,10 @@
 import {
   bytes, MiB, GiB, createIndex, ageGroups, ageBand, stageReview, summaryOf,
-  searchFiles, possibleCopies, chartItems, squarify, sampleSnapshot, filePath, branch,
+  searchFiles, searchEntries, possibleCopies, chartItems, squarify, filePath, branch,
 } from './model.mjs';
 import { atlasWave } from './wave.mjs';
+import { orbitLayout, orbitScene, orbitDemo } from './orbit.mjs';
+import { plateWave } from './plate-wave.mjs';
 
 const $ = id => document.getElementById(id);
 const invoke = window.__TAURI__?.core?.invoke;
@@ -11,20 +13,21 @@ const isMac = /Mac/.test(navigator.platform || navigator.userAgent);
 $('device-label').textContent = isMac ? 'Scan this Mac' : 'Scan this device';
 const svgNS = 'http://www.w3.org/2000/svg';
 const views = {
-  atlas: ['Disk map', 'Follow the biggest shapes into your folders.'],
+  atlas: ['Disk map', ''],
   largest: ['Largest files', 'See the biggest space users first.'],
   copies: ['Possible copies', 'Files with the same logical size, grouped for your review.'],
   age: ['File age', 'Group files by when they were last modified.'],
-  search: ['Search', 'Search file names and paths in the current scan.'],
+  search: ['Search', 'Find files and folders by path in the current scan.'],
   review: ['Review list', 'Keep track of files and folders to inspect. Nothing is deleted.'],
   mounts: ['Tailscale mounts', 'Scan a remote share that your computer has already mounted.'],
 };
-const chartModes = ['Treemap', 'Sunburst', 'Icicle', 'Bars', 'Table'];
+const chartModes = ['Rings', 'Treemap', 'Icicle', 'Bars', 'Table'];
 const colors = ['#1d46b6', '#294b86', '#424d83', '#205165', '#4f416d', '#305d9b', '#3a4260', '#315664'];
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 let motionOff = reduced.matches;
 let index = null, demo = false, busy = false, canRescan = false;
-let view = 'atlas', chart = 'Treemap', metric = 'allocated', folder = 0, selected = null;
+let view = 'atlas', chart = 'Rings', metric = 'allocated', folder = 0, selected = null;
+let ringLevels=5, activePlate=null;
 let staged = [], pageSize = 100, query = '', minSize = 0, age = 'all', savedMounts = [];
 let notice = null;
 const selectionPanel = $('selection');
@@ -60,6 +63,7 @@ function updateMotion() {
   $('motion').disabled=disabled;
   $('motion').title=disabled?'Your operating system requests reduced motion':'Toggle decorative wave motion';
   setWave(!inactive && !index);
+  activePlate?.setMotion(!inactive);
 }
 const setWave=atlasWave($('wave'));
 reduced.addEventListener?.('change',updateMotion);
@@ -89,7 +93,7 @@ function snapshotStatus() {
   if (!index) { setStatus('',''); return; }
   const s=index.snapshot;
   const notes=s.errors+s.skipped;
-  if (demo) { setStatus('Demo disk','Sample data only. No part of your filesystem was opened.'); return; }
+  if (demo) { setStatus('',''); return; }
   const scope = s.scope==='device'
     ? s.startup_data ? 'Startup system and Mac Data volume' : 'Startup root filesystem only'
     : 'Selected folder and its filesystem';
@@ -120,6 +124,7 @@ function refreshTop() {
   const title=$('hero-title');
   title.textContent=busy?'Scanning storage…':index?(demo?'Demo disk':index.snapshot.scope==='device'?'Startup disk':index.nodes[0].name):'Scan your disk.';
   title.title=index?.snapshot.root??'';
+  $('global-find').disabled=!index;
   const mode=$('mode');
   mode.childNodes[1].textContent=demo?' Demo data':native?' Read-only':' Browser preview';
   $('device').disabled=busy||!native;
@@ -136,7 +141,7 @@ function refreshTop() {
   source.append(el('strong','',name),el('span','',index?index.snapshot.root:native?'Pick a local folder':'Demo available'));
   if(index) source.title=index.snapshot.root;
   $('scan-source').append(el('i','','▰'),source);
-  $('file-foot').textContent=index?(demo?'SYNTHETIC DATA':('SCAN / '+readableCount(index.snapshot.examined ?? index.nodes.length)+' EXAMINED')):'NO DATA LEAVES THIS APP';
+  $('file-foot').textContent=index?(demo?'Sample scan':(readableCount(index.snapshot.examined ?? index.nodes.length)+' entries examined')):'No scan active';
   if(busy) $('scope-hint').textContent='Reading filesystem metadata only.';
   else if(index) $('scope-hint').textContent=demo?'Sample data, not your files':index.snapshot.scope==='device'?(index.snapshot.startup_data?'/ and Mac Data':'/ only') : index.snapshot.root;
   else if(native) $('scope-hint').textContent=isMac?'Starts at / and includes the local Mac Data volume when available.':'Starts at / on the startup filesystem. Other mounted volumes are excluded.';
@@ -154,7 +159,8 @@ function renderSummary() {
     ['Folders',readableCount(s.folders),s.unindexed?readableCount(s.unindexed)+' details rolled up':'Including the scan root'],
   ]){
     const stat=el('div','stat');
-    stat.append(el('small','',label),el('strong','',value),el('span','',foot));
+    stat.title=foot;
+    stat.append(el('strong','',value),el('small','',label));
     $('summary').append(stat);
   }
 }
@@ -182,6 +188,8 @@ function render() {
     else button.removeAttribute('aria-current');
   });
   const [title,description]=views[view];
+  activePlate?.close();activePlate=null;
+  $('content').classList.toggle('map-panel',view==='atlas');
   $('view-title').textContent=title;
   $('view-description').textContent=description;
   const body=$('view-body'), controls=$('view-controls');
@@ -197,6 +205,25 @@ function render() {
         chart=m; render();
         controls.querySelector('[aria-label="Visualization"] [aria-pressed="true"]')?.focus();
       }));
+      if(chart==='Rings'){
+        const depth=el('div','depth-control');
+        depth.setAttribute('role','group');
+        depth.setAttribute('aria-label','Ring depth');
+        function depthStep(next,focus){
+          ringLevels=Math.max(1,Math.min(5,next));
+          render();
+          const btn=$('view-controls').querySelector('[aria-label="'+focus+'"]');
+          if(btn?.disabled)$('view-controls').querySelector('.depth-control button:not([disabled])')?.focus();
+          else btn?.focus();
+        }
+        const fewer=btn('−',()=>depthStep(ringLevels-1,'Fewer rings'),'');
+        const more=btn('+',()=>depthStep(ringLevels+1,'More rings'),'');
+        fewer.setAttribute('aria-label','Fewer rings');
+        more.setAttribute('aria-label','More rings');
+        fewer.disabled=ringLevels===1;more.disabled=ringLevels===5;
+        depth.append(fewer,el('span','',ringLevels+(ringLevels===1?' ring':' rings')),more);
+        controls.append(depth);
+      }
     }
     if(view!=='copies'&&view!=='review'){
       controls.append(segment('Size measurement',[['allocated','On disk'],['logical','Logical']],metric,m=>{
@@ -247,14 +274,16 @@ function renderCrumbs(body) {
 }
 function rows(ids, options={}) {
   const pane=el('div','atlas-list');
-  const title=el('div','list-head');
-  title.append(el('span','',options.title??'NAME'),el('span','',options.forceLogical?'LOGICAL':metric==='logical'?'LOGICAL':'ON DISK'));
+  const title=el('div','list-head'+(options.legend?' with-share':''));
+  title.append(el('span','',options.title??'Name'),el('span','',options.forceLogical?'File size':metric==='logical'?'File size':'On disk'));
+  if(options.legend)title.append(el('span','','Share'));
   pane.append(title);
   const scroller=el('div',options.compact?'list-body':'list-body long-list');
   for(const id of ids.slice(0,options.limit??pageSize)){
     const n=index.nodes[id], isFolder=n.kind==='folder', isSkipped=n.kind==='skipped';
     const select=btn('',()=>chooseNode(id,true),'row');
     select.dataset.id=id;
+    if(options.legend)select.classList.add('with-share');
     select.setAttribute('aria-pressed',String(selected===id));
     const path=filePath(index,id);
     const filename=el('span','filename');
@@ -262,10 +291,26 @@ function rows(ids, options={}) {
     const labels=el('span');
     labels.append(el('strong','',n.name+(n.hard_link_alias?' · link':'')));
     if(options.paths||isSkipped) labels.append(el('small','',isSkipped?'Skipped during scan':path));
-    filename.append(icon,labels);
+    if(options.legend){
+      const color=options.colors?.get(id)??'#8c98af';
+      const swatch=el('i','row-swatch');swatch.style.backgroundColor=color;swatch.setAttribute('aria-hidden','true');
+      filename.append(swatch,labels);
+      select.style.setProperty('--row-color',color);
+    }else filename.append(icon,labels);
     const amount=el('span','size',isSkipped?'—':bytes(n[options.forceLogical?'logical':metric]));
     select.title=path;
     select.append(filename,amount);
+    if(options.legend){
+      const value=n[metric], pct=options.total?100*value/options.total:0;
+      const detail=pct>0&&pct<.1?'<0.1%':pct.toFixed(1)+'%';
+      select.append(el('span','row-share',isSkipped?'—':detail));
+      const bar=el('span','share-track');bar.setAttribute('aria-hidden','true');
+      bar.style.width=Math.min(100,pct)+'%';select.append(bar);
+      select.title=path+' · '+bytes(value)+' · '+detail+' of this folder';
+      for(const [name,active] of [['pointerenter',true],['pointerleave',false],['focus',true],['blur',false]]){
+        select.addEventListener(name,()=>options.preview?.(active?{branch:id,name:n.name,value,percentage:pct}:null));
+      }
+    }
     scroller.append(select);
   }
   pane.append(scroller);
@@ -291,12 +336,24 @@ function renderAtlas(body){
     body.append(rows(ids,{paths:true})); return;
   }
   const region=el('div','atlas-region'), canvas=el('div','chart-frame');
-  const items=chartItems(index,folder,metric);
-  const renderChart={Treemap:treemap,Sunburst:sunburst,Icicle:icicle,Bars:bars}[chart];
-  canvas.append(items.length?renderChart(items):empty('No blocks to show','Use the table to inspect empty files and skipped entries.'));
-  if(items.some(item=>item.id==null)) canvas.append(el('p','chart-note','Muted regions group smaller items or entries without individual details.'));
+  const items=chart==='Rings'?[]:chartItems(index,folder,metric);
+  const hasRingValues=ids.some(id=>index.nodes[id][metric]>0)||(rollup?.[metric]??0)>0;
   const side=el('div','atlas-side');
-  side.append(rows(ids,{compact:true,title:'Folder contents'}),selectionPanel);
+  const focus=el('div','scope-focus');
+  focus.append(el('h3','',index.nodes[folder].name),el('p','',readableCount(ids.length)+' indexed items'));
+  side.append(focus);
+  if(chart==='Rings'&&hasRingValues){
+    const orbit=rings();
+    canvas.classList.add('chart-plate');
+    canvas.append(orbit.node);
+    side.append(rows(ids,{compact:true,title:'Name',legend:true,colors:orbit.colors,total:index.nodes[folder][metric],preview:orbit.preview}));
+  }else{
+    const renderChart={Treemap:treemap,Icicle:icicle,Bars:bars}[chart];
+    canvas.append(items.length&&renderChart?renderChart(items):empty('No blocks to map','Use the table to see empty files and skipped entries.'));
+    if(items.some(item=>item.id==null)) canvas.append(el('p','chart-note','Segments can combine smaller or unindexed items.'));
+    side.append(rows(ids,{compact:true,title:'Folder contents'}));
+  }
+  side.append(selectionPanel);
   region.append(canvas,side);
   body.append(region);
 }
@@ -360,50 +417,74 @@ function bars(items){
   }
   return frame;
 }
-function point(r, a) { return [160+Math.cos(a)*r,160+Math.sin(a)*r]; }
-function ringPath(a,b,r,R){
-  const large=+(b-a>Math.PI),P=point(R,a),Q=point(R,b),U=point(r,b),V=point(r,a);
-  return 'M'+P.join(',')+'A'+R+','+R+' 0 '+large+' 1 '+Q.join(',')+'L'+U.join(',')+'A'+r+','+r+' 0 '+large+' 0 '+V.join(',')+'Z';
+function svgDesc(item){
+  const part=svg(item.tag,item.attrs);
+  if(item.tag==='textPath'&&item.attrs.href)part.setAttributeNS('http://www.w3.org/1999/xlink','xlink:href',item.attrs.href);
+  if(item.text!==undefined)part.textContent=item.text;
+  for(const child of item.children)part.append(svgDesc(child));
+  return part;
 }
 function interactiveSVG(node, label, action){
-  node.setAttribute('role','button'); node.setAttribute('tabindex','0'); node.setAttribute('aria-label',label);
+  node.setAttribute('role','button');node.setAttribute('tabindex','0');node.setAttribute('aria-label',label);
   node.addEventListener('click',action);
-  node.addEventListener('keydown',e=>{ if(e.key==='Enter'||e.key===' '){ e.preventDefault();action(); } });
+  node.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();action();}});
 }
-function sunburst(items){
-  const frame=el('div','sunburst');
-  const graph=svg('svg',{viewBox:'0 0 320 320',role:'group','aria-label':'Sunburst folder chart'});
-  function draw(sub,first,last,depth,shade){
-    const total=sub.reduce((s,entry)=>s+entry.value,0);
-    let a=first;
-    for(const [i,item] of sub.entries()){
-      const extent=item.value/total*(last-first), b=a+extent, lastAngle=Math.min(b,a+Math.PI*2-.0001);
-      const color=shade??colors[i%colors.length];
-      const wedge=svg('g');
-      const label=item.name+', '+bytes(item.value);
-      const t=svg('title');t.textContent=label;
-      const inside=58+depth*31, outside=inside+30;
-      wedge.append(t,svg('path',{d:ringPath(a,lastAngle,inside,outside),fill:color,opacity:1-depth*.15}));
-      if(item.id!=null) interactiveSVG(wedge,label,()=>chooseNode(item.id,true));
-      graph.append(wedge);
-      if(depth<2&&extent>.06&&item.id!=null&&index.nodes[item.id].kind==='folder'){
-        draw(chartItems(index,item.id,metric,12),a,lastAngle,depth+1,color);
-      }
-      a=b;
-    }
+function rings(){
+  const layout=orbitLayout(index,folder,metric,ringLevels);
+  const frame=el('div','orbit-frame');
+  const field=el('canvas','orbit-wave');field.setAttribute('aria-hidden','true');
+  const graph=svgDesc(orbitScene(layout));
+  graph.classList.add('orbit-svg');
+  const caption=el('div','orbit-readout');
+  const name=el('strong','','One ring per folder level');
+  const size=el('span','',folder===0?'Select a segment to explore':'Select the center to go up');
+  caption.append(name,size);
+  const marks=new Map([...graph.querySelectorAll('.orbit-sector')].map(n=>[n.dataset.mark,n]));
+  const branchRows=()=>frame.closest('.atlas-region')?.querySelectorAll('.with-share[data-id]')??[];
+  const links=new Map(layout.sectors.map(s=>[s.key,s]));
+  const siblings=new Map();
+  function preview(active){
+    graph.classList.toggle('has-preview',!!active);
+    for(const group of marks.values())
+      group.classList.toggle('lit',!!active&&Number(group.dataset.branch)===active.branch);
+    for(const row of branchRows())row.classList.toggle('linked',!!active&&Number(row.dataset.id)===active.branch);
+    name.textContent=active?.name??'One ring per folder level';
+    size.textContent=active?bytes(active.value)+' / '+(active.percentage<.1?'<0.1':active.percentage.toFixed(1))+'%':
+      folder===0?'Select a segment to explore':'Select the center to go up';
   }
-  draw(items,-Math.PI/2,Math.PI*1.5,0,null);
-  const center=svg('g'),big=svg('text',{x:160,y:161,class:'center'}),small=svg('text',{x:160,y:181,class:'center small'});
-  big.textContent=bytes(index.nodes[folder][metric]);
-  small.textContent=folder===0?'SCAN TOTAL':'UP A FOLDER';
-  center.append(svg('circle',{cx:160,cy:160,r:52,class:'disc'}),big,small);
-  if(folder!==0) interactiveSVG(center,'Go up one folder',()=>drill(index.nodes[folder].parent,true));
-  graph.append(center);frame.append(graph);
-  return frame;
+  for(const sector of layout.sectors){
+    if(sector.id===null)continue;
+    const group=marks.get(sector.key);
+    interactiveSVG(group,sector.name+', '+bytes(sector.value),()=>chooseNode(sector.id,true));
+    if(sector.depth>0)group.setAttribute('tabindex','-1');
+    if(!siblings.has(sector.parentKey))siblings.set(sector.parentKey,[]);
+    siblings.get(sector.parentKey).push(sector);
+    group.addEventListener('pointerenter',()=>preview(sector));
+    group.addEventListener('pointerleave',()=>preview(null));
+    group.addEventListener('focus',()=>preview(sector));
+    group.addEventListener('blur',()=>preview(null));
+    group.addEventListener('keydown',event=>{
+      const peers=siblings.get(sector.parentKey);
+      const position=peers.indexOf(sector);
+      let target;
+      if(event.key==='ArrowRight') target=peers[(position+1)%peers.length];
+      if(event.key==='ArrowLeft') target=peers[(position+peers.length-1)%peers.length];
+      if(event.key==='ArrowDown') target=siblings.get(sector.key)?.[0];
+      if(event.key==='ArrowUp') target=links.get(sector.parentKey);
+      if(!target)return;
+      event.preventDefault();
+      marks.get(target.key)?.focus();
+    });
+  }
+  const hub=graph.querySelector('[data-hub]');
+  if(folder!==0)interactiveSVG(hub,'Go up one folder',()=>drill(index.nodes[folder].parent,true));
+  frame.append(field,graph,caption);
+  activePlate=plateWave(field,!(motionOff||reduced.matches));
+  return {node:frame,colors:layout.branches,preview};
 }
 function renderSearch(body){
   const filters=el('div','filter-line');
-  const label=el('label','',view==='search'?'Search files':'Filter');
+  const label=el('label','',view==='search'?'Find an item':'Filter');
   const input=el('input'); input.type='search'; input.id='search-input'; input.placeholder='File name or folder'; input.value=query;
   label.append(input);
   const minLabel=el('label','','Minimum size');
@@ -418,9 +499,9 @@ function renderSearch(body){
   const results=el('div');
   let pending;
   function show(){
-    const matches=searchFiles(index,query,metric,minSize);
+    const matches=view==='search'?searchEntries(index,query,metric,minSize):searchFiles(index,query,metric,minSize);
     results.replaceChildren(rows(matches,{paths:true}));
-    count.textContent=readableCount(matches.length)+' files';
+    count.textContent=readableCount(matches.length)+(view==='search'?' items':' files');
   }
   input.addEventListener('input',()=>{
     query=input.value;pageSize=100;clearTimeout(pending);
@@ -486,6 +567,7 @@ function renderSelection(focus=false){
   if(n.hard_link_alias)item.append(el('p','','This path refers to a file counted elsewhere in this scan.'));
   const actions=el('div','selection-actions');
   const current=selected;
+  if(n.kind==='folder'&&view!=='atlas')actions.append(btn('Show in map',()=>{view='atlas';drill(current,true);}));
   if(staged.includes(current)){
     actions.append(btn('Remove from review',()=>{staged=staged.filter(id=>id!==current);render();renderSelection(true);}));
   }else if(n.kind!=='skipped'){
@@ -577,7 +659,8 @@ async function poll(){
 $('device').addEventListener('click',()=>start('scan_this_device'));
 $('choose').addEventListener('click',()=>start('choose_scan_root',{asMount:false}));
 $('rescan').addEventListener('click',()=>start('rescan_root'));
-$('demo').addEventListener('click',()=>setData(sampleSnapshot(),true));
+$('demo').addEventListener('click',()=>setData(orbitDemo(),true));
+$('global-find').addEventListener('click',()=>{selectView('search');$('search-input')?.focus();});
 $('cancel').addEventListener('click',async()=>{
   if(!native||!busy)return;
   try{$('cancel').disabled=true;await invoke('cancel_scan');}
@@ -600,7 +683,7 @@ document.addEventListener('keydown',event=>{
 });
 if(!native){
   $('hero-copy').textContent='Explore the maps with a sample disk. Scanning your own files needs the desktop app.';
-  if(new URLSearchParams(location.search).get('demo')==='1')setData(sampleSnapshot(),true);
+  if(new URLSearchParams(location.search).get('demo')==='1')setData(orbitDemo(),true);
   else render();
 }else{
   render();

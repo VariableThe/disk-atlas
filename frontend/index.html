@@ -13,12 +13,13 @@
   <header class="topbar">
     <a class="skip-link" href="#main">Skip to content</a>
     <div class="brand"><img src="./atlas.svg" aria-hidden="true" alt="" width="28" height="28"><strong>Disk Atlas</strong></div>
+    <button id="global-find" type="button" class="global-find" disabled><span aria-hidden="true">⌕</span><span>Find a file or folder</span><kbd>/</kbd></button>
     <div class="top-right"><button id="motion" type="button" class="quiet motion">Motion on</button><span id="mode" class="mode"><i></i> Read-only</span></div>
   </header>
   <div class="shell">
     <aside class="sidebar" aria-label="Explorer">
       <div class="side-main">
-        <div class="side-label">Explore</div>
+        <div class="side-label">Storage</div>
         <nav id="nav" aria-label="Views">
           <button class="nav-item" data-view="atlas" aria-current="page"><i>▦</i> Disk map</button>
           <button class="nav-item" data-view="largest"><i>▤</i> Largest files</button>
@@ -28,7 +29,7 @@
           <button class="nav-item" data-view="review"><i>☷</i> Review list <span id="review-count" class="count">0</span></button>
           <button class="nav-item" data-view="mounts"><i>◇</i> Tailscale mounts</button>
         </nav>
-        <div class="side-label side-session">Scan location</div>
+        <div class="side-label side-session">Current scan</div>
         <div id="scan-source" class="scan-source"><i>▰</i><div><strong>No scan yet</strong><span>Pick a local folder</span></div></div>
         <button id="rescan" class="quiet full-action" type="button" hidden>↻ Rescan folder</button>
       </div>
@@ -65,7 +66,7 @@
         <div id="view-body"></div>
       </section>
       <div id="selection-fallback"><aside id="selection" class="selection" aria-label="Selected item" hidden></aside></div>
-      <footer><span><i></i> LOCAL &amp; READ-ONLY</span><span id="file-foot">NO DATA LEAVES THIS APP</span></footer>
+      <footer><span><i></i> Local metadata only</span><span id="file-foot">No scan active</span></footer>
     </main>
   </div>
   <script type="module" src="./app.mjs"></script>

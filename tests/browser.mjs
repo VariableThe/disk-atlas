@@ -33,7 +33,18 @@ try{
   }
   await page.goto(origin+'/?demo=1');
   await page.getByRole('heading',{name:'Disk map',exact:true}).waitFor();
-  await page.locator('.treemap .tile').first().waitFor();
+  await page.locator('.orbit-svg .orbit-sector').first().waitFor();
+  assert(await page.locator('.orbit-svg .orbit-arc-name').count()>7);
+  assert(await page.locator('.orbit-svg .orbit-sector').count()>50);
+  assert(await page.locator('.share-track').count()>4);
+  await page.waitForFunction(()=>{
+    const canvas=document.querySelector('.orbit-wave');
+    if(!canvas||canvas.width<20)return false;
+    const pixels=canvas.getContext('2d').getImageData(0,0,canvas.width,canvas.height).data;
+    let occupied=0;
+    for(let i=3;i<pixels.length;i+=4)if(pixels[i]>90)occupied++;
+    return occupied>pixels.length/4*.06;
+  });
   await page.getByText('Item details',{exact:true}).waitFor();
   assert(await page.locator('#hero').evaluate(el=>el.getBoundingClientRect().height) < openingHeight/2);
   const mapWidth=await page.locator('.chart-frame').evaluate(el=>el.getBoundingClientRect().width);
@@ -45,16 +56,28 @@ try{
     await mkdir(process.env.SCREENSHOT_DIR,{recursive:true});
     await page.screenshot({path:process.env.SCREENSHOT_DIR+'/disk-atlas-demo.png',fullPage:true});
   }
-  await page.locator('.treemap').getByRole('button',{name:/^Projects,/}).click();
+  const arc=page.locator('.orbit-svg').getByRole('button',{name:/^Projects,/}).first();
+  await arc.focus();
+  await page.keyboard.press('ArrowDown');
+  assert(await page.evaluate(()=>document.activeElement.classList.contains('orbit-sector')&&document.activeElement.getAttribute('tabindex')==='-1'));
+  await page.keyboard.press('ArrowUp');
+  assert(await page.evaluate(()=>document.activeElement.getAttribute('aria-label').startsWith('Projects,')));
+  await arc.click();
   await page.getByRole('navigation',{name:'Folder path'}).getByRole('button',{name:'Projects'}).waitFor();
-  await page.getByRole('button',{name:'Sunburst',exact:true}).click();
-  assert(await page.locator('.sunburst svg path').count()>2);
+  const before=await page.locator('.orbit-sector').count();
+  await page.getByRole('button',{name:'Fewer rings',exact:true}).click();
+  await page.getByText('4 rings',{exact:true}).waitFor();
+  assert(await page.locator('.orbit-sector').count()<=before);
+  await page.getByRole('button',{name:'More rings',exact:true}).click();
+  await page.getByText('5 rings',{exact:true}).waitFor();
   await page.getByRole('button',{name:'Go up one folder'}).click();
-  for(const [mode,selector] of [['Icicle','.treemap .tile'],['Bars','.bars-chart .chartbar'],['Table','.long-list .row']]){
+  for(const [mode,selector] of [['Treemap','.treemap .tile'],['Icicle','.treemap .tile'],['Bars','.bars-chart .chartbar'],['Table','.long-list .row']]){
     await page.getByRole('button',{name:mode,exact:true}).click();
     await page.locator(selector).first().waitFor();
   }
-  await page.keyboard.press('/');
+  await page.getByRole('button',{name:/Find a file or folder/}).click();
+  await page.getByRole('searchbox').fill('composites');
+  await page.getByRole('button',{name:/^Composites/}).waitFor();
   await page.getByRole('searchbox').fill('studio-sequence');
   await page.getByRole('button',{name:/studio-sequence\.mov/}).click();
   await page.getByRole('button',{name:'Add to review'}).click();
@@ -120,7 +143,7 @@ try{
   assert(await native.evaluate(()=>calls.some(item=>item.command==='scan_mount'&&item.args.id===7)));
   assert(await native.evaluate(()=>calls.filter(item=>item.command==='choose_scan_root').every(item=>!Object.hasOwn(item.args,'path'))));
   assert((await native.getByText('Demo data',{exact:true}).count())===0);
-  console.log('Chromium passed: demo, five visualizations, folder drill-down, search, review, copies, age, small window, reduced motion, no external requests, mocked scan/cancel/mount.');
+  console.log('Chromium passed: mapped pixel wave, five-level labeled rings, depth and keyboard controls, all views, global folder/file search, inspector, small window, reduced motion, no external requests and mock native scan/cancel/mount.');
 } finally {
   await browser?.close();
   await new Promise(resolve=>server.close(resolve));

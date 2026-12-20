@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { DEFAULT_PREFS, PALETTES, PREF_KEY, paletteFor, readPreferences, savePreferences, validatePreferences } from '../frontend/preferences.mjs';
 import { contrastInk, contrastRatio, hexToRgb, hsvToRgb, hueAt, inputNumber, normalizeHex, rgbToHex, rgbToHsv } from '../frontend/color.mjs';
 import { orbitDemo, orbitLayout, orbitScene, sectorPath, PLATE } from '../frontend/orbit.mjs';
-import { waveGrid, quietWaveMask, wavePixels, rasterizeWave, WAVE_SUBPIXELS } from '../frontend/wave.mjs';
+import { waveGrid, quietWaveMask, releaseQuietMask, wavePixels, rasterizeWave, WAVE_SUBPIXELS } from '../frontend/wave.mjs';
 import {
   bytes, KiB, MiB, GiB, day, createIndex, filePath, branch, stageReview,
   summaryOf, largest, searchFiles, possibleCopies, ageBand, ageGroups, chartItems, squarify, sampleSnapshot,
@@ -269,24 +269,37 @@ test('halftone marks rasterize as soft circles without blurring the square dithe
   assert(max.w*max.h*sub*sub<=960_000);
 });
 
-test('dither remains visible outside controls and fades smoothly behind overlapping data', () => {
-  const grid=waveGrid(1440,990), raw=wavePixels(grid);
-  const zones=[
-    {left:140,top:200,right:350,bottom:750,quiet:.18,falloff:110},
-    {left:180,top:390,right:300,bottom:620,quiet:.24,falloff:60,ellipse:true},
-  ];
-  const quiet=quietWaveMask(grid,zones);
+test('text halos keep a soft edge, additive overlaps, and full ink in unoccupied areas', () => {
+  const grid=waveGrid(1440,990),raw=wavePixels(grid);
+  const first={left:205,top:301,right:480,bottom:324,quiet:.22,falloff:44};
+  const second={left:430,top:319,right:620,bottom:343,quiet:.27,falloff:42};
+  const only=quietWaveMask(grid,[first]),quiet=quietWaveMask(grid,[first,second]);
   const by=(x,y)=>Math.floor(y/grid.height*grid.h)*grid.w+Math.floor(x/grid.width*grid.w);
-  assert(quiet[by(200,520)]>.17&&quiet[by(200,520)]<.19);
-  assert(quiet[by(400,520)]>quiet[by(200,520)]&&quiet[by(400,520)]<1);
-  assert.equal(quiet[by(500,520)],1);
+  const center=only[by(307,312)],corner=only[by(206,302)];
+  assert(center>.21&&center<.24);
+  assert(corner>center+.026,'a text bounding box corner is not the same tone as the line');
+  assert(quiet[by(458,324)]<only[by(458,324)],'overlap feathers into a stronger local fade');
+  assert(quiet[by(458,324)]>.13,'overlap remains translucent');
+  assert.equal(quiet[by(720,323)],1,'an empty gap between text and adjacent columns is not shaded');
+  const across=[...Array(19)].map((_,i)=>only[by(307,313+i*5)]);
+  assert(across.every((gain,i)=>i===0||(gain>=across[i-1]&&gain-across[i-1]<.165)));
   const dimmed=wavePixels(grid,undefined,quiet);
   let quieter=0;
   for(let i=3;i<raw.length;i+=4){
     assert(dimmed[i]<=raw[i]);
     if(raw[i]-dimmed[i]>24)quieter++;
   }
-  assert(quieter>160);
+  assert(quieter>45);
+});
+
+test('a view change protects new labels immediately and eases the release of old halos', () => {
+  const from=Float32Array.of(.2,.8,.5),target=Float32Array.of(.9,.25,.5),out=new Float32Array(3);
+  assert.equal(releaseQuietMask(from,target,out,0),out);
+  assert.deepEqual(out,Float32Array.of(.2,.25,.5));
+  releaseQuietMask(from,target,out,.5);
+  assert(Math.abs(out[0]-.55)<.0001);
+  assert.equal(out[1],.25);
+  assert.deepEqual(releaseQuietMask(from,target,out,1),target);
 });
 
 test('treemap uses valid, disjoint rectangles and preserves area', () => {

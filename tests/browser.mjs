@@ -169,6 +169,20 @@ try{
     await page.locator(selector).first().waitFor();
   }
   await page.getByRole('button',{name:/Find a file or folder/}).click();
+  await page.locator('.row .filename strong').first().waitFor();
+  const legibility=await page.evaluate(async()=>{
+    const [{measureQuietZones},{waveGrid,quietWaveMask}]=await Promise.all([
+      import(new URL('/wave-layout.mjs',location.href).href),import(new URL('/wave.mjs',location.href).href),
+    ]);
+    const grid=waveGrid(innerWidth,innerHeight),mask=quietWaveMask(grid,measureQuietZones());
+    const row=document.querySelector('.row'),bounds=row.getBoundingClientRect();
+    const name=row.querySelector('.filename strong'),range=document.createRange();
+    range.selectNodeContents(name);
+    const ink=range.getBoundingClientRect(),y=(ink.top+ink.bottom)/2;
+    const at=x=>mask[Math.floor(y/grid.height*grid.h)*grid.w+Math.floor(x/grid.width*grid.w)];
+    return {label:at((ink.left+ink.right)/2),blank:at((bounds.left+bounds.right)/2)};
+  });
+  assert(legibility.label<.52&&legibility.blank>.90,'text is legible but its entire row must not be shaded: '+JSON.stringify(legibility));
   if(process.env.SCREENSHOT_DIR){
     await page.screenshot({path:process.env.SCREENSHOT_DIR+'/disk-atlas-search.png',fullPage:true});
   }

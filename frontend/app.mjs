@@ -3,6 +3,7 @@ import {
   searchFiles, searchEntries, possibleCopies, chartItems, squarify, filePath, branch,
 } from './model.mjs';
 import { atlasWave } from './wave.mjs';
+import { measureQuietZones } from './wave-layout.mjs';
 import { orbitLayout, orbitScene, orbitDemo } from './orbit.mjs';
 import { DEFAULT_PREFS, MAP_VIEWS, PALETTES, TEXTURES, paletteFor, readPreferences, savePreferences, validatePreferences } from './preferences.mjs';
 import { contrastInk, hexToRgb } from './color.mjs';
@@ -78,20 +79,7 @@ function updateMotion() {
   if(inactive)document.querySelector('.orbit-frame[data-depth-change]')?.removeAttribute('data-depth-change');
   wave.setMotion(!inactive);
 }
-function waveZones(){
-  const groups=[
-    ['.topbar',.20,36],['.side-main',.24,56],['.hero-inner',.17,70],
-    ['.status,.errors,.summary',.18,32],['.panel-head,.crumbs,.rollup-note',.21,34],
-    ['.scope-focus,.atlas-list,.selection,.orbit-readout,footer',.20,56],
-    ['.panel:not(.map-panel) #view-body',.17,46],['.orbit-outline:not(.orbit-dashed)',.34,100,true],
-  ];
-  return groups.flatMap(([selector,quiet,falloff,ellipse])=>
-    Array.from(document.querySelectorAll(selector), element=>{
-      const {left,top,right,bottom}=element.getBoundingClientRect();
-      return {left,top,right,bottom,quiet,falloff,ellipse};
-    }));
-}
-const wave=atlasWave($('wave'),waveZones);
+const wave=atlasWave($('wave'),measureQuietZones);
 reduced.addEventListener?.('change',updateMotion);
 $('motion').addEventListener('click',()=>changePreferences({motion:defaults.motion==='paused'?'system':'paused'}));
 
@@ -592,6 +580,7 @@ function rings(depthChange){
     name.textContent=active?.name??'One ring per folder level';
     size.textContent=active?bytes(active.value)+' / '+(active.percentage<.1?'<0.1':active.percentage.toFixed(1))+'%':
       folder===0?'Select a segment to explore':'Select the center to go up';
+    wave.layout();
   }
   for(const sector of layout.sectors){
     if(sector.id===null)continue;
@@ -642,6 +631,7 @@ function renderSearch(body){
     const matches=view==='search'?searchEntries(index,query,metric,minSize):searchFiles(index,query,metric,minSize);
     results.replaceChildren(rows(matches,{paths:true}));
     count.textContent=readableCount(matches.length)+(view==='search'?' items':' files');
+    wave.layout();
   }
   input.addEventListener('input',()=>{
     query=input.value;pageSize=100;clearTimeout(pending);
@@ -661,7 +651,7 @@ function renderCopies(body){
     detail.append(summary);
     // Populate only the group being inspected, rather than every file at once.
     const load=()=>{if(!detail.querySelector('.atlas-list')) detail.append(rows(group.ids,{paths:true,forceLogical:true,limit:pageSize}));};
-    detail.addEventListener('toggle',()=>{if(detail.open)load();});
+    detail.addEventListener('toggle',()=>{if(detail.open)load();wave.layout();});
     if(i===0){detail.open=true;load();}
     body.append(detail);
   }
@@ -688,6 +678,7 @@ function renderReview(body){
   body.append(filters,rows(staged,{paths:true}));
 }
 function renderSelection(focus=false){
+  wave.layout();
   const panel=selectionPanel;
   const n=selected!=null&&index?.nodes[selected];
   panel.hidden=!n;

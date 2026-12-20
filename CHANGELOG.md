@@ -1,6 +1,12 @@
 # Changelog
 
-## Unreleased
+## 0.2.0
+
+- Start a device scan at `/` with one button. Include the verified local macOS startup Data volume once when available.
+- Continue counting readable entries after the detail index fills; disclose rollups, status and actual volume scope.
+- Give the file map the largest pane, keep details beside it, and reserve the pixel wave for the opening screen.
+
+## 0.1.0
 
 - Initial macOS and Linux desktop explorer with read-only Rust traversal and honest partial-scan states.
 - Original cobalt pixel wave, five disk visualizations, size metrics, largest files, search, age and a read-only review list.

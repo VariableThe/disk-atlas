@@ -27,12 +27,14 @@ export function ageBand(node, stamp) {
 export function createIndex(snapshot) {
   const children = snapshot.nodes.map(() => []);
   const files = [];
+  const paths = new Map([[0, snapshot.root]]);
   for (let id = 1; id < snapshot.nodes.length; id++) {
     const n = snapshot.nodes[id];
     children[n.parent].push(id);
+    if (n.anchor) paths.set(id, n.anchor);
     if (n.kind === 'file') files.push(id);
   }
-  return { snapshot, nodes: snapshot.nodes, children, files, paths: new Map([[0, snapshot.root]]), rankings: new Map() };
+  return { snapshot, nodes: snapshot.nodes, children, files, paths, rankings: new Map() };
 }
 
 export function filePath(index, id) {
@@ -117,7 +119,11 @@ export function ageGroups(index, metric) {
 export function chartItems(index, parent, metric, cap = 28) {
   const result = index.children[parent].map(id => ({
     id, value: index.nodes[id][metric], name: index.nodes[id].name,
-  })).filter(item => item.value > 0).sort((a,b) => b.value - a.value || a.id - b.id);
+  })).filter(item => item.value > 0);
+  const overflow = index.nodes[parent].rollup;
+  const value = overflow?.[metric] ?? 0;
+  if (value > 0) result.push({ id: null, value, name: 'Unindexed entries' });
+  result.sort((a,b) => b.value - a.value || (a.id ?? -1) - (b.id ?? -1));
   if (result.length <= cap) return result;
   const remainder = result.slice(cap - 1);
   return [...result.slice(0, cap - 1), {

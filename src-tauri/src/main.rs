@@ -1,7 +1,7 @@
-//! Tauri boundary: web content can request a native picker, not supply a path.
+//! Tauri boundary: a native picker or the fixed startup root, never a frontend-supplied path.
 #![forbid(unsafe_code)]
 
-use disk_atlas_scanner::{scan_bound, Snapshot, DEFAULT_ENTRY_LIMIT};
+use disk_atlas_scanner::{scan_bound, scan_device, Snapshot, DEFAULT_INDEX_LIMIT};
 use serde::Serialize;
 use std::{
     path::PathBuf,
@@ -14,7 +14,7 @@ use tauri::{AppHandle, State};
 use tauri_plugin_dialog::DialogExt;
 
 #[derive(Clone)]
-struct SelectedRoot { path: PathBuf, expected: Option<(u64, u64)> }
+struct SelectedRoot { path: PathBuf, expected: Option<(u64, u64)>, device: bool }
 
 struct SavedMount { id: usize, label: String, root: SelectedRoot }
 
@@ -70,7 +70,11 @@ fn launch(
     }
     let manager = mgr.clone();
     let spawned = std::thread::Builder::new().name("atlas-scan".into()).spawn(move || {
-        let result = scan_bound(&root.path, DEFAULT_ENTRY_LIMIT, &progress, &cancel, root.expected);
+        let result = if root.device {
+            scan_device(&progress, &cancel)
+        } else {
+            scan_bound(&root.path, DEFAULT_INDEX_LIMIT, &progress, &cancel, root.expected)
+        };
         if let Ok(mut state) = manager.lock() {
             state.job = match result {
                 Ok(snapshot) => {
@@ -120,7 +124,7 @@ fn choose_scan_root(app: AppHandle, manager: State<'_, JobManager>, as_mount: bo
         match chosen {
             Some(folder) => match folder.into_path() {
                 Ok(path) => {
-                    let _ = launch(&mgr, SelectedRoot { path, expected: None }, as_mount, true);
+                    let _ = launch(&mgr, SelectedRoot { path, expected: None, device: false }, as_mount, true);
                 }
                 Err(_) => {
                     if let Ok(mut s) = mgr.lock() {
@@ -132,6 +136,16 @@ fn choose_scan_root(app: AppHandle, manager: State<'_, JobManager>, as_mount: bo
         }
     });
     Ok(())
+}
+
+#[tauri::command]
+fn scan_this_device(manager: State<'_, JobManager>) -> Result<(), String> {
+    launch(
+        &manager.inner().0,
+        SelectedRoot { path: PathBuf::from("/"), expected: None, device: true },
+        false,
+        false,
+    )
 }
 
 #[tauri::command]
@@ -164,7 +178,7 @@ fn forget_mount(manager: State<'_, JobManager>, id: usize) -> Result<(), String>
         return Err("Wait for the active scan before forgetting a mount.".into());
     }
     if let Some(path) = state.mounts.iter().find(|m| m.id == id).map(|m| m.root.path.clone()) {
-        if state.last_root.as_ref().is_some_and(|last| last.path == path) {
+        if state.last_root.as_ref().is_some_and(|last| !last.device && last.path == path) {
             state.last_root = None;
         }
     }
@@ -202,7 +216,7 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .manage(JobManager::default())
         .invoke_handler(tauri::generate_handler![
-            choose_scan_root, rescan_root, scan_mount, list_mounts, forget_mount,
+            choose_scan_root, scan_this_device, rescan_root, scan_mount, list_mounts, forget_mount,
             cancel_scan, scan_status,
         ])
         .run(tauri::generate_context!())

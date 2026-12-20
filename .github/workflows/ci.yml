@@ -31,7 +31,15 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           npm install --no-save --package-lock=false --ignore-scripts --no-audit --no-fund playwright-core@1.66.1
-          CHROMIUM="$(command -v google-chrome)" npm run test:browser
+          CHROMIUM="$(command -v google-chrome)" SCREENSHOT_DIR="$RUNNER_TEMP/atlas-ui" npm run test:browser
+      - name: Upload synthetic interface screenshots
+        if: runner.os == 'Linux'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Disk-Atlas-synthetic-UI-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/atlas-ui/*.png
+          retention-days: 7
+          if-no-files-found: error
       - name: Test Rust filesystem scanner
         run: cargo test --manifest-path src-tauri/scanner/Cargo.toml
       - name: Build the Linux desktop app

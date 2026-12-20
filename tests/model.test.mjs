@@ -65,6 +65,31 @@ test('grouping preserves total represented footprint', () => {
   assert.equal(items.reduce((n,g)=>n+g.value,0),index.nodes[0].logical);
 });
 
+test('startup Data path anchors preserve real hierarchy paths', () => {
+  const snapshot=sampleSnapshot(stamp);
+  snapshot.root='/';
+  const data=find({nodes:snapshot.nodes},'Projects');
+  snapshot.nodes[data].name='Mac Data';
+  snapshot.nodes[data].anchor='/System/Volumes/Data';
+  const index=createIndex(snapshot), file=find(index,'studio-sequence.mov');
+  assert.equal(filePath(index,file),'/System/Volumes/Data/Renders/studio-sequence.mov');
+  assert.deepEqual(branch(index,file).map(id=>index.nodes[id].name),['Demo disk','Mac Data','Renders','studio-sequence.mov']);
+});
+
+test('overflow contributes to visible chart area, not searchable files or copies', () => {
+  const snapshot=sampleSnapshot(stamp);
+  snapshot.unindexed=10;
+  snapshot.nodes[0].rollup={entries:10,allocated:98765,logical:67890};
+  snapshot.nodes[0].allocated+=98765;
+  snapshot.nodes[0].logical+=67890;
+  const index=createIndex(snapshot);
+  const chart=chartItems(index,0,'logical');
+  assert.deepEqual(chart.find(item=>item.id===null),{id:null,value:67890,name:'Unindexed entries'});
+  assert.equal(chart.reduce((total,item)=>total+item.value,0),snapshot.nodes[0].logical);
+  assert.equal(searchFiles(index,'Unindexed','logical').length,0);
+  assert.equal(possibleCopies(index).length,1);
+});
+
 test('treemap uses valid, disjoint rectangles and preserves area', () => {
   const items=[13,8,5,3,2,1].map((value,i)=>({id:i,value}));
   const boxes=squarify(items,900,500);

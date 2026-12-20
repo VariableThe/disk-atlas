@@ -1,0 +1,19 @@
+# Releasing Disk Atlas for macOS
+
+The production pipeline packages a successful CI revision of the current main branch. It uses the existing GitHub Actions token to create the exact version tag and release. An already published version is not republished; there is no in-app updater. Linux builds and the separate ad hoc CI test ZIP are unchanged.
+
+The release archive contains an Apple Silicon app with macOS 15 as its declared minimum. Do not advertise Intel or earlier macOS support from this workflow. Versioned Releases assets and their verified checksums are used for Homebrew, never a temporary Actions artifact.
+
+## Set up once
+
+1. In Disk Atlas’s GitHub repository settings, [enable release immutability](https://docs.github.com/en/code-security/how-tos/secure-your-supply-chain/establish-provenance-and-integrity/prevent-release-changes). After verifying the setting, set the repository Actions variable `RELEASE_IMMUTABILITY_CONFIRMED=true`. The workflow also checks that the actual published release is immutable and that GitHub’s archive SHA-256 matches its build.
+2. The default mode is `ad-hoc`; it verifies the archive and its ad hoc signature. **It is not notarized.** Homebrew can install the bundle, but macOS can reject it on launch. Neither workflow changes Gatekeeper or removes quarantine.
+3. For Developer ID distribution, set the repository Actions variable `MACOS_RELEASE_SIGNING=notarized`. In the `macos-release` GitHub environment, configure `APPLE_CERTIFICATE` (base64 Developer ID Application .p12), `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY`, `APPLE_API_KEY` (App Store Connect key ID), `APPLE_API_ISSUER` and `APPLE_API_PRIVATE_KEY` (the contents of the .p8). Use a protected environment that permits releases from main. Enter credentials only in the GitHub environment. Missing, invalid or expired credentials fail the notarized job; it never downgrades to ad hoc. The app is built without those secrets, then signed with a temporary runner keychain, notarized, stapled and verified after extracting the production ZIP. See [Apple’s distribution guide](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution).
+4. The separate [Homebrew tap](https://github.com/VariableThe/homebrew-tap) sync workflow needs permission to open PRs in its own repository. It fetches only the exact public API release archive and verifies SHA-256 before a disposable Apple Silicon Homebrew install. There are no cross-repository tokens. If required by GitHub, approve triggering the normal CI for the generated PR. Review and merge the PR only after checks pass. Once the cask is in the tap’s main branch, use `brew install --cask variablethe/tap/disk-atlas` and later `brew upgrade --cask disk-atlas`.
+
+## Publishing and recovery
+
+- Merge the reviewed release code into main with a stable version matching `package.json`, `src-tauri/tauri.conf.json`, both Cargo manifests and the changelog. The first release uses the current version if one does not already exist. Update the version in a reviewed PR for subsequent releases.
+- Wait for the Linux and macOS main checks for that exact commit. The production workflow then runs automatically. If postponed by setup or superseded by another commit, run **Publish Disk Atlas for macOS** from main. It still checks that revision’s successful main run.
+- If an upload is interrupted, inspect the tag and draft before trying again. Do not overwrite an asset or retarget a production tag. Correct a published mistake with a new reviewed version.
+- Run **Sync Disk Atlas** in the tap to propose the first cask immediately instead of waiting for the schedule. It installs into a temporary directory without launching Disk Atlas. A clean-Mac launch is not implied by a successful ad hoc package installation.

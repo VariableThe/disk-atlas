@@ -1,0 +1,78 @@
+// Strict metadata for release CI. Does not fetch, publish or install anything.
+import { appendFileSync, readFileSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
+
+export const ARCHIVE = 'Disk-Atlas-macos-arm64.zip';
+export const REPO = 'VariableThe/disk-atlas';
+const semver = '(?:0|[1-9][0-9]{0,7})';
+const tagPattern = new RegExp('^v' + semver + '\\.' + semver + '\\.' + semver + '$');
+const digestPattern = /^[0-9a-f]{64}$/;
+
+export function versionFor(tag) {
+  if (typeof tag !== 'string' || /[\r\n]/.test(tag) || !tagPattern.test(tag)) throw new Error('Expected an exact stable vX.Y.Z tag.');
+  return tag.slice(1);
+}
+export function checkVersions(tag, versions) {
+  const version = versionFor(tag);
+  if (versions.length !== 4 || versions.some(v => v !== version)) {
+    throw new Error('Release tag must match all four checked-in version fields.');
+  }
+  return version;
+}
+export function assetUrl(tag) {
+  versionFor(tag);
+  return 'https://github.com/' + REPO + '/releases/download/' + tag + '/' + ARCHIVE;
+}
+export function publishedChecksum(release, tag) {
+  versionFor(tag);
+  if (release?.tag_name !== tag || release.draft !== false || release.prerelease !== false || release.immutable !== true) {
+    throw new Error('Expected a published immutable release for the exact stable tag.');
+  }
+  const matches = release.assets?.filter(asset => asset.name === ARCHIVE) ?? [];
+  const item = matches[0];
+  if (matches.length !== 1 || item.state !== 'uploaded' || item.browser_download_url !== assetUrl(tag) ||
+      !(Number.isSafeInteger(item.size) && item.size > 0 && item.size <= 300 * 1024 * 1024) ||
+      typeof item.digest !== 'string' || !item.digest.startsWith('sha256:') || (item.digest.length !== 71 || !digestPattern.test(item.digest.slice(7)))) {
+    throw new Error('Missing or invalid expected Apple Silicon archive.');
+  }
+  return item.digest.slice(7);
+}
+export function releaseDue(tag, publishedTags) {
+  const target = versionFor(tag).split('.').map(Number);
+  return !publishedTags.some(prior => {
+    if (!tagPattern.test(prior)) return false;
+    const earlier = versionFor(prior).split('.').map(Number);
+    for (let i = 0; i < earlier.length; i++) {
+      if (earlier[i] !== target[i]) return earlier[i] > target[i];
+    }
+    return true;
+  });
+}
+function readCargoVersion(file) {
+  const packageSection = /^\[package\]\r?\n([\s\S]*?)(?=^\[|(?![\s\S]))/m.exec(readFileSync(file, 'utf8'))?.[1] ?? '';
+  return /^version\s*=\s*"([^"\r\n]+)"\s*$/m.exec(packageSection)?.[1] ?? '';
+}
+function cli([command, tag, a]) {
+  switch (command) {
+    case 'validate': {
+      const version = checkVersions(tag, [
+        JSON.parse(readFileSync('package.json', 'utf8')).version,
+        JSON.parse(readFileSync('src-tauri/tauri.conf.json', 'utf8')).version,
+        readCargoVersion('src-tauri/Cargo.toml'),
+        readCargoVersion('src-tauri/scanner/Cargo.toml'),
+      ]);
+      if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, 'version=' + version + '\n');
+      else console.log(version);
+      break;
+    }
+    case 'verify':
+      console.log(publishedChecksum(JSON.parse(readFileSync(a, 'utf8')), tag)); break;
+    case 'due':
+      console.log(releaseDue(tag, readFileSync(a, 'utf8').split('\n'))); break;
+    default: throw new Error('Unknown release operation.');
+  }
+}
+if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
+  try { cli(process.argv.slice(2)); }
+  catch (error) { console.error(error.message); process.exitCode = 1; }
+}

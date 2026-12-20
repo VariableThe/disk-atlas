@@ -79,6 +79,18 @@ try{
   assert(await page.locator('.orbit-svg .orbit-arc-name').count()>7);
   assert(await page.locator('.orbit-svg .orbit-sector').count()>50);
   assert(await page.locator('.share-track').count()>4);
+  const surfaces=await page.evaluate(()=>{
+    const desktop=getComputedStyle(document.body);
+    const areas=['.sidebar','.panel','.chart-frame','.orbit-frame','.atlas-side'].map(selector=>{
+      const css=getComputedStyle(document.querySelector(selector));
+      return css.backgroundColor==='rgba(0, 0, 0, 0)'&&
+        [css.borderTopWidth,css.borderRightWidth,css.borderBottomWidth,css.borderLeftWidth].every(value=>value==='0px');
+    });
+    return {background:desktop.backgroundColor,font:desktop.fontFamily,areas};
+  });
+  assert.equal(surfaces.background,'rgb(9, 10, 13)');
+  assert.equal(surfaces.font.split(',')[0].replace(/["']/g,''),'-apple-system');
+  assert(surfaces.areas.every(Boolean),'the rail, plot and inspector must not have separate surfaces or framing');
   await page.getByText('Item details',{exact:true}).waitFor();
   assert(await page.locator('#hero').evaluate(el=>el.getBoundingClientRect().height) < openingHeight/2);
   const mapWidth=await page.locator('.chart-frame').evaluate(el=>el.getBoundingClientRect().width);

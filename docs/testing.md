@@ -5,7 +5,7 @@
 - `npm test`: frontend accounting and chart layout, search, age, possible copy and review invariants.
 - `cargo test --manifest-path src-tauri/scanner/Cargo.toml`: read-only fixtures for sparse files, hard links, permissions, link cycles, missing/replaced roots, uncapped traversal with bounded detail indexing, and cancellation.
 - `cargo check --manifest-path src-tauri/Cargo.toml`: native Tauri types and compile-time asset validation.
-- `npm run test:browser`: optional UI test. Install `playwright-core` and Chromium into a separate test tool directory or point `PLAYWRIGHT_CORE` to its installed package and `CHROMIUM` to the executable. The Linux CI job also runs it and attaches synthetic startup and map screenshots. Before shipping UI changes, inspect both, especially the loaded Rings plot, arc legibility, wave visibility and aligned size/share columns. It uses localhost and mocked Tauri calls, not real device contents, and does not attest to a live native startup scan.
+- `npm run test:browser`: optional UI test. Install `playwright-core` and Chromium into a separate test tool directory or point `PLAYWRIGHT_CORE` to its installed package and `CHROMIUM` to the executable. The Linux CI job also runs it and attaches synthetic startup and map screenshots. Before shipping UI changes, inspect both, especially the loaded Rings plot, arc legibility, wave visibility and aligned size/share columns. The browser also checks that the rail, map and inspector have no separate fill or enclosing border. It uses localhost and mocked Tauri calls, not real device contents, and does not attest to a live native startup scan.
 
 ## Manual desktop acceptance
 

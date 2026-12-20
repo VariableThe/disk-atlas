@@ -5,6 +5,7 @@ export function platePixels(w,h,phase=.9){
     for(let y=0;y<h;y++){
       const v=y/h;
       for(let x=0;x<w;x++){
+        if(x===0||y===0||x===w-1||y===h-1)continue;
         const u=x/w,rad=Math.hypot((u-.5)*aspect,v-.50);
         const perimeter=Math.max(0,Math.min(1,(rad-.37)*9));
         const s=v-.52+(u-.5)*.72;
@@ -12,12 +13,16 @@ export function platePixels(w,h,phase=.9){
         const distance=Math.abs(s-crest);
         const flow=Math.max(0,1-distance*4.4)*.91;
         const ripple=Math.max(0,.75-Math.abs(s-crest-.30)*4.1)*.59;
-        const t=Math.max(flow,ripple)*perimeter;
+        // Let the wave die out before the viewport edge. The plate has no frame
+        // to catch a hard cropped line; the pixels belong to the same surface.
+        const xFade=Math.min(1,Math.min(u,1-u)*14);
+        const yFade=Math.min(1,Math.min(v,1-v)*14);
+        const t=Math.max(flow,ripple)*perimeter*xFade*yFade*1.26;
         if(t<(BAYER[(x%4)+(y%4)*4]+.5)/16)continue;
         const light=Math.max(0,t-.52);
         const i=(y*w+x)*4;
-        out[i]=37+20*light;out[i+1]=97+86*light;out[i+2]=251;
-        out[i+3]=68+Math.min(.99,t)*148;
+        out[i]=37+18*light;out[i+1]=97+45*light;out[i+2]=251;
+        out[i+3]=82+Math.min(.99,t)*155;
       }
     }
     return out;
@@ -46,8 +51,8 @@ export function plateWave(canvas, enabled){
   }
   const resize=new ResizeObserver(()=>{
     const rect=canvas.getBoundingClientRect();
-    canvas.width=Math.max(1,Math.ceil(rect.width/5));
-    canvas.height=Math.max(1,Math.ceil(rect.height/5));sync();
+    canvas.width=Math.max(1,Math.ceil(rect.width/6));
+    canvas.height=Math.max(1,Math.ceil(rect.height/6));sync();
   });
   const observe=new IntersectionObserver(([entry])=>{visible=entry.isIntersecting;sync();});
   resize.observe(canvas);observe.observe(canvas);

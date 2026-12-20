@@ -3,6 +3,7 @@ import { createRequire } from 'node:module';
 import { mkdir } from 'node:fs/promises';
 import { preview } from '../scripts/preview.mjs';
 import { sampleSnapshot } from '../frontend/model.mjs';
+import { PREF_KEY } from '../frontend/preferences.mjs';
 
 const require=createRequire(import.meta.url);
 const { chromium }=require(process.env.PLAYWRIGHT_CORE??'playwright-core');
@@ -212,6 +213,47 @@ try{
   assert.equal(await animated.locator('.orbit-svg').evaluate(svg=>getComputedStyle(svg).animationName),'none','turning motion back on must not replay a past drill');
   await animated.close();
 
+  const customize=await browser.newPage({viewport:{width:780,height:760},reducedMotion:'reduce'});
+  await customize.goto(origin+'/?demo=1');
+  const settings=customize.getByRole('button',{name:'Settings',exact:true});
+  await settings.focus();
+  await customize.keyboard.press('Enter');
+  const dialog=customize.getByRole('dialog',{name:'Settings',exact:true});
+  await dialog.waitFor();
+  await customize.keyboard.press('Tab');
+  assert(await customize.evaluate(()=>document.querySelector('#settings-dialog').contains(document.activeElement)));
+  if(process.env.SCREENSHOT_DIR)await customize.screenshot({path:process.env.SCREENSHOT_DIR+'/disk-atlas-settings.png'});
+  await dialog.getByText('Violet',{exact:true}).click();
+  assert(await dialog.getByRole('radio',{name:'Violet',exact:true}).isChecked());
+  assert.equal(await customize.locator('.orbit-svg .orbit-shape').first().getAttribute('fill'),'#7045c4');
+  await dialog.getByLabel(/Background texture/).selectOption('soft');
+  assert.equal(await customize.locator('#wave').evaluate(node=>getComputedStyle(node).opacity),'0.54');
+  await dialog.getByLabel(/Background texture/).selectOption('flat');
+  assert.equal(await customize.locator('#wave').isVisible(),false);
+  await dialog.getByLabel(/Motion/).selectOption('paused');
+  await dialog.getByLabel(/Visualization/).selectOption('Bars');
+  await dialog.getByLabel(/Size display/).selectOption('logical');
+  await customize.keyboard.press('Escape');
+  await dialog.waitFor({state:'hidden'});
+  assert(await customize.evaluate(()=>document.activeElement.id==='settings-open'));
+  await customize.reload();
+  await customize.locator('.bars-chart').waitFor();
+  assert.equal(await customize.getByRole('button',{name:'Logical',exact:true}).getAttribute('aria-pressed'),'true');
+  assert.equal(await customize.locator('#wave').isVisible(),false);
+  assert.equal(await customize.evaluate(()=>getComputedStyle(document.documentElement).getPropertyValue('--blue').trim().toLowerCase()),'#7045c4');
+  assert(await customize.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  await settings.click();
+  assert.equal(await dialog.getByLabel(/Motion/).inputValue(),'paused');
+  const saved=await customize.evaluate(key=>JSON.parse(localStorage.getItem(key)),PREF_KEY);
+  assert.deepEqual(saved,{accent:'violet',texture:'flat',motion:'paused',map:'Bars',metric:'logical'});
+  await dialog.getByRole('button',{name:'Reset to defaults',exact:true}).click();
+  assert(await dialog.getByRole('radio',{name:'Cobalt',exact:true}).isChecked());
+  await dialog.getByRole('button',{name:'Done',exact:true}).click();
+  await customize.locator('.orbit-svg').waitFor();
+  assert(await customize.locator('#wave').isVisible());
+  assert(await customize.getByRole('button',{name:'Motion off'}).isDisabled(),'system reduced motion still wins after reset');
+  await customize.close();
+
   // Exercise the actual frontend launch/cancel/mount states with synthetic IPC.
   const native=await browser.newPage();
   await native.addInitScript(payload=>{
@@ -308,11 +350,23 @@ try{
   },sampleSnapshot());
   await mac.goto(origin);
   await mac.getByText(/Protected folders and other users are skipped/).waitFor();
+  const inset=await mac.locator('#titlebar-brand').evaluate(brand=>brand.getBoundingClientRect().left);
+  assert(inset>=90,'leave space for macOS native chrome');
+  assert.deepEqual(await mac.evaluate(()=>[...document.querySelectorAll('[data-tauri-drag-region]')].map(n=>n.id)),['titlebar-brand','titlebar-drag']);
   await mac.getByRole('button',{name:'Scan this Mac',exact:true}).click();
   await mac.getByRole('heading',{name:'Startup disk',exact:true}).waitFor();
   await mac.getByText(/Mac Data volume plus your Home/).waitFor();
   await mac.getByText('Limited scan',{exact:true}).waitFor();
-  await mac.getByRole('button',{name:'Details',exact:true}).click();
+  const details=mac.getByRole('button',{name:'Details',exact:true});
+  await details.click();
+  await mac.getByText(/Protected location left unopened/).waitFor();
+  await mac.getByRole('button',{name:'Dismiss details',exact:true}).click();
+  assert.equal(await mac.locator('#errors').isVisible(),false);
+  assert.equal(await details.getAttribute('aria-expanded'),'false');
+  assert(await mac.evaluate(()=>document.activeElement.id==='errors-toggle'));
+  assert(await mac.getByText('Limited scan',{exact:true}).isVisible());
+  await details.click();
+  assert.equal(await details.getAttribute('aria-expanded'),'true');
   await mac.getByText(/Protected location left unopened/).waitFor();
   await mac.getByRole('button',{name:'Show Home in map',exact:true}).click();
   const macCrumbs=mac.getByRole('navigation',{name:'Folder path'});
@@ -327,7 +381,11 @@ try{
   const macCalls=await mac.evaluate(()=>calls.filter(item=>['scan_this_device','scan_home','rescan_root','choose_scan_root'].includes(item.command)));
   assert.deepEqual(macCalls.map(call=>call.command),['scan_this_device','scan_home','rescan_root']);
   assert(macCalls.every(call=>!Object.hasOwn(call.args,'path')),'no quick-scan path comes from the frontend');
-  console.log('Chromium passed: shared viewport dither, loaded local variable font, motion toggles, five-level labeled rings, depth, keyboard and directional transitions, all views, global folder/file search, inspector, small window, reduced motion, no external requests and mock native scan/cancel/mount and Mac Home drill, separate scan and rescan.');
+  await mac.setViewportSize({width:780,height:760});
+  assert(await mac.getByRole('button',{name:'Settings',exact:true}).isVisible());
+  assert(await mac.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  assert.equal(await native.locator('[data-tauri-drag-region]').count(),await native.evaluate(()=>/Mac/.test(navigator.platform||navigator.userAgent)?2:0));
+  console.log('Chromium passed: shared viewport dither, loaded local variable font, motion toggles, local settings, five-level labeled rings, depth, keyboard and directional transitions, all views, global folder/file search, inspector, small window, reduced motion, no external requests and mock native scan/cancel/mount and Mac Home drill, separate scan and rescan.');
 } finally {
   await browser?.close();
   await new Promise(resolve=>server.close(resolve));

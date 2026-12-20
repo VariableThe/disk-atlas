@@ -9,7 +9,7 @@ export const PLATE = Object.freeze({ width:680, height:576, x:340, y:287, inner:
 
 const rounded = n => Math.round(n*1000)/1000;
 const point = (r,a) => [rounded(PLATE.x+Math.cos(a)*r),rounded(PLATE.y+Math.sin(a)*r)];
-const pickColor = n => ORBIT_PALETTE[n % ORBIT_PALETTE.length];
+const pickColor = (n,accent) => n%ORBIT_PALETTE.length===0?accent:ORBIT_PALETTE[n%ORBIT_PALETTE.length];
 const clamp = (n,low,high) => Math.min(high,Math.max(low,n));
 const hex = n => Math.round(clamp(n,0,255)).toString(16).padStart(2,'0');
 const asRGB = h => [1,3,5].map(i=>parseInt(h.slice(i,i+2),16));
@@ -71,7 +71,7 @@ function pack(index,id,metric,span,max,threshold){
   return result.map(x=>({...x,fraction:x.value/total}));
 }
 
-export function orbitLayout(index, folder, metric, wanted=5){
+export function orbitLayout(index, folder, metric, wanted=5, accent=ORBIT_PALETTE[0]){
   const levels=clamp(Math.trunc(wanted)||5,1,5);
   const width=(PLATE.outer-PLATE.inner)/levels;
   const sectors=[];
@@ -92,7 +92,7 @@ export function orbitLayout(index, folder, metric, wanted=5){
         if(last-first<.000075){first=last;continue;}
         const inner=PLATE.inner+depth*width+.62,outer=inner+width-1.24;
         const branch=depth===0?(item.id??-1):parent.branch;
-        const base=depth===0?(item.id===null?'#5B6D96':pickColor(ordinal)):(branches.get(branch)??'#4A566E');
+        const base=depth===0?(item.id===null?'#5B6D96':pickColor(ordinal,accent)):(branches.get(branch)??'#4A566E');
         if(depth===0)branches.set(branch,base);
         const fill=item.id===null?'#323E53':shade(base,depth,ordinal);
         const key=parent.key+'-'+ordinal;

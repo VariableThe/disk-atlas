@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { readFileSync } from 'node:fs';
+import { DEFAULT_PREFS, PALETTES, PREF_KEY, readPreferences, savePreferences, validatePreferences } from '../frontend/preferences.mjs';
 import { orbitDemo, orbitLayout, orbitScene, sectorPath, PLATE } from '../frontend/orbit.mjs';
 import { waveGrid, quietWaveMask, wavePixels, rasterizeWave, WAVE_SUBPIXELS } from '../frontend/wave.mjs';
 import {
@@ -113,6 +115,55 @@ test('orbital preview preserves angles and contains five real hierarchy levels',
   assert(!sectorPath(0,2*Math.PI,20,30).includes('NaN'));
   assert.equal(orbitScene(layout).tag,'svg');
   assert.equal(Math.max(...orbitLayout(index,0,'logical',2).sectors.map(s=>s.depth)),1);
+});
+
+test('preferences accept only known display choices, survive reload, and fail quietly when storage is blocked', () => {
+  const map=new Map();
+  const storage={getItem:key=>map.get(key)??null,setItem:(key,value)=>map.set(key,value)};
+  const full={accent:'teal',texture:'soft',motion:'paused',map:'Treemap',metric:'logical'};
+  assert.deepEqual(readPreferences(storage),DEFAULT_PREFS);
+  assert.equal(savePreferences({...full,path:'/ignored',newField:true},storage),true);
+  assert.deepEqual(JSON.parse(map.get(PREF_KEY)),full);
+  assert.deepEqual(readPreferences(storage),full);
+  map.set(PREF_KEY,'{"accent":"__proto__","texture":"orphan","motion":"system","map":"Rings","metric":42}');
+  assert.deepEqual(readPreferences(storage),DEFAULT_PREFS);
+  map.set(PREF_KEY,'x'.repeat(1025));
+  assert.deepEqual(readPreferences(storage),DEFAULT_PREFS);
+  const denied={getItem(){throw Error('denied');},setItem(){throw Error('denied');}};
+  assert.deepEqual(readPreferences(denied),DEFAULT_PREFS);
+  assert.equal(savePreferences(full,denied),false);
+  assert.deepEqual(validatePreferences({accent:'red; background: url(https://invalid.example)',map:'Icicle'}),{...DEFAULT_PREFS,map:'Icicle'});
+});
+
+test('the accent colors the lead ring branch and is also used by the original wave', () => {
+  const index=createIndex(orbitDemo());
+  const accent=PALETTES.violet;
+  const base=orbitLayout(index,0,'logical',5);
+  const tinted=orbitLayout(index,0,'logical',5,accent.accent);
+  assert.equal(tinted.sectors[0].fill,accent.accent.toLowerCase());
+  assert.equal(tinted.value,base.value);
+  assert.deepEqual(tinted.sectors.map(s=>s.path),base.sectors.map(s=>s.path));
+  const grid=waveGrid(960,660);
+  const cobalt=wavePixels(grid);
+  const violet=wavePixels(grid,undefined,null,undefined,null,accent.wave);
+  assert.notDeepEqual(violet,cobalt);
+  for(let i=3;i<cobalt.length;i+=4)assert.equal(violet[i],cobalt[i],'preferences tint, but do not brighten, the underlying field');
+});
+
+test('the overlay is macOS-only and its replaced window array preserves the base window', () => {
+  const json=path=>JSON.parse(readFileSync(new URL('../src-tauri/'+path,import.meta.url),'utf8'));
+  const base=json('tauri.conf.json').app.windows[0];
+  const overlay=json('tauri.macos.conf.json').app.windows[0];
+  assert.equal(base.titleBarStyle,undefined);
+  assert.equal(overlay.titleBarStyle,'Overlay');
+  assert.equal(overlay.decorations,true);
+  assert.equal(overlay.hiddenTitle,true);
+  assert.deepEqual(overlay.trafficLightPosition,{x:18,y:22});
+  for(const [name,value] of Object.entries(base))assert.equal(overlay[name],value);
+  const cap=json('capabilities/macos-titlebar.json');
+  assert.deepEqual(cap.platforms,['macOS']);
+  assert.deepEqual(cap.windows,['main']);
+  assert.deepEqual(cap.permissions,['core:window:allow-start-dragging','core:window:allow-internal-toggle-maximize']);
 });
 
 test('whole-window dither has more fine, quiet cobalt cells and still bounds oversized displays', () => {

@@ -1,6 +1,6 @@
 [package]
 name = "disk-atlas-scanner"
-version = "0.4.1"
+version = "0.4.2"
 edition = "2021"
 publish = false
 
@@ -13,4 +13,4 @@ serde = { version = "1", features = ["derive"] }
 tempfile = "3"
 
 [target.'cfg(target_os = "macos")'.dependencies]
-nix = { version = "=0.31.3", features = ["fs", "mount"] }
+nix = { version = "=0.31.3", features = ["fs", "mount", "user"] }

@@ -4,7 +4,7 @@ A read-only disk explorer for macOS and Linux. Rust scans the filesystem; a loca
 
 ## What it does
 
-- Scan the startup disk with one click, or choose a folder or mounted volume. See live progress, cancel, or rescan. The app uses your existing permissions.
+- Scan the startup disk, scan your own Home on macOS, or choose a specific folder or mounted volume. See live progress, cancel, or rescan. The app uses your existing permissions.
 - Navigate with treemap, sunburst, icicle, bars and table views. Switch between allocated and logical size.
 - Sort the largest indexed files, search paths, filter by minimum size and see file age. On very large scans, extra entries contribute to totals without having individual rows.
 - Find **possible copies** by matching nonzero logical sizes. It does not hash or read file contents, so a match is not proof that files are identical.
@@ -30,7 +30,11 @@ Connect to your tailnet and mount your authorized filesystem share through your 
 
 ## What "Scan this device" covers
 
-The native device button starts at the current startup root, `/`. Linux stays on that root filesystem. On macOS, the app also includes the standard locally mounted APFS startup Data volume when it can verify that volume, and shows it as **Mac Data**. Root-visible aliases to the Data volume are skipped so those files are counted there only once. The app does not scan external disks, network mounts, other startup snapshots or other volume groups automatically. Choose a folder on another volume to scan it separately. macOS privacy and filesystem permissions still apply.
+**Scan this Mac** starts at the startup root and includes the verified local APFS **Mac Data** volume when available. It shows a separate **Home** branch for the current account, counted once, and includes readable **Users/Shared** without opening other profiles. **Show Home in map** jumps to that same indexed result; **Scan Home** starts a separate scan of only the current user's Home. Both quick scans use a standard local startup Home when available. For a custom or network Home, choose its folder explicitly.
+
+Automatic Mac scans leave protected Home locations such as Desktop, Documents, Downloads, the user Library (including iCloud data), Trash and Photos library bundles unopened. This reduces permission requests but the displayed totals are limited to the places actually scanned. To scan a specific skipped folder, select that exact folder with **Choose folder**. macOS still controls access and the app never changes privacy settings. See [Apple's file access and consent guide](https://support.apple.com/en-tm/guide/security/secddd1d86a6/web).
+
+Linux **Scan this device** stays on its startup root filesystem. Neither platform scans external disks, network mounts, other startup snapshots or other volume groups automatically. Choose a folder on another volume if you want to scan it separately.
 
 ## Scan behavior
 

@@ -108,23 +108,27 @@ function snapshotStatus() {
   const s=index.snapshot;
   const notes=s.errors+s.skipped;
   if (demo) { setStatus('',''); return; }
-  const scope = s.scope==='device'
-    ? s.startup_data ? 'Startup system and Mac Data volume' : 'Startup root filesystem only'
+  const mac=s.mac_privacy;
+  const homeCoverage=!mac?'':mac.home_in_scope?' plus your Home':' (Home unavailable)';
+  const scope = s.scope==='home'?'Your current macOS Home only':s.scope==='device'
+    ? (s.startup_data?'Startup system and Mac Data volume':'Startup root filesystem')+homeCoverage
     : 'Selected folder and its filesystem';
   const coverage = scope+'. '+readableCount(s.examined ?? index.nodes.length)+' entries examined.';
   const notesText = notes ? ' '+readableCount(notes)+' skipped or unreadable.' : '';
+  const privacy=mac?' Protected locations stay unopened. Use Choose folder for a specific location.':'';
   const rollupText = s.unindexed ? ' '+readableCount(s.unindexed)+' entries counted in totals but not listed individually.' : '';
   const labels={
-    partial:'Partial scan',cancelled:'Scan cancelled',safety_limit:'Scan reached a safety limit',
+    partial:mac?.excluded?'Limited scan':'Partial scan',cancelled:'Scan cancelled',safety_limit:'Scan reached a safety limit',
     complete:s.unindexed?'Scan complete · compact index':'Scan complete',
   };
   const heading=labels[s.completion]||'Scan notes';
   const detail=s.completion==='safety_limit'?' Choose a smaller starting folder for full coverage.':'';
-  setStatus(heading,coverage+notesText+rollupText+detail,s.completion!=='complete'||s.errors?'warn':'',{warnings:s.warnings?.length>0});
+  setStatus(heading,coverage+notesText+rollupText+privacy+detail,s.completion!=='complete'||s.errors?'warn':'',{warnings:s.warnings?.length>0});
   for(const item of s.warnings??[]){
     $('errors').append(el('p','',item.reason+' · '+filePath(index,item.node)));
   }
   if(notes>(s.warnings?.length??0)) $('errors').append(el('p','', 'Showing a sample of scan notes.'));
+  if(mac)$('errors').append(el('p','','Automatic scans leave Desktop, Documents, Downloads, user Library, Trash, iCloud data and protected photo libraries out. Other profiles and extra mounts are left out. Existing macOS permissions still apply to a chosen folder.'));
 }
 function setData(snapshot, isDemo=false) {
   index=createIndex(snapshot);
@@ -136,18 +140,23 @@ function refreshTop() {
   const hero=$('hero');
   hero.classList.toggle('has-map',!!index);
   const title=$('hero-title');
-  title.textContent=busy?'Scanning storage…':index?(demo?'Demo disk':index.snapshot.scope==='device'?'Startup disk':index.nodes[0].name):'Scan your disk.';
+  const scanScope=index?.snapshot.scope;
+  title.textContent=busy?'Scanning storage…':index?(demo?'Demo disk':scanScope==='device'?'Startup disk':scanScope==='home'?'Home':index.nodes[0].name):'Scan your disk.';
   title.title=index?.snapshot.root??'';
   $('global-find').disabled=!index;
   const mode=$('mode');
   mode.childNodes[1].textContent=demo?' Demo data':native?' Read-only':' Browser preview';
   $('device').disabled=busy||!native;
-  $('device').title=native?'Scan the startup root without a folder picker':'Install the desktop app to scan this device';
+  $('device').title=native?(isMac?'Scan the startup disk and eligible Home folders':'Scan the startup root without a folder picker'):'Install the desktop app to scan this device';
+  $('home-scan').hidden=!(native&&isMac);
+  $('home-scan').disabled=busy||!native;
+  $('home-scan').title='Scan only your own Home; protected locations are left out';
   $('choose').disabled=busy||!native;
-  $('choose').title=native?'':'Install the desktop app to scan a real folder';
+  $('choose').title=native?(isMac?'Select one specific folder to scan, including a folder skipped automatically':''):'Install the desktop app to scan a real folder';
   $('demo').disabled=busy;
   $('rescan').hidden=!canRescan;
   $('rescan').disabled=busy;
+  $('rescan').textContent=scanScope==='home'?'Rescan Home':scanScope==='device'?'Rescan startup disk':'Rescan folder';
   $('review-count').textContent=staged.length;
   $('scan-source').replaceChildren();
   const source=el('div');
@@ -157,8 +166,10 @@ function refreshTop() {
   $('scan-source').append(source);
   $('file-foot').textContent=index?(demo?'Sample scan':(readableCount(index.snapshot.examined ?? index.nodes.length)+' entries examined')):'No scan active';
   if(busy) $('scope-hint').textContent='Reading filesystem metadata only.';
-  else if(index) $('scope-hint').textContent=demo?'Sample data, not your files':index.snapshot.scope==='device'?(index.snapshot.startup_data?'/ and Mac Data':'/ only') : index.snapshot.root;
-  else if(native) $('scope-hint').textContent=isMac?'Starts at / and includes the local Mac Data volume when available.':'Starts at / on the startup filesystem. Other mounted volumes are excluded.';
+  else if(index) $('scope-hint').textContent=demo?'Sample data, not your files':scanScope==='device'
+    ? index.snapshot.mac_privacy?.home_in_scope?'/ + eligible Home folders':index.snapshot.startup_data?'/ and Mac Data':'/ only'
+    : scanScope==='home'?'Your Home only · protected locations excluded':index.snapshot.root;
+  else if(native) $('scope-hint').textContent=isMac?'Startup disk + your Home. Protected folders and other users are skipped.':'Starts at / on the startup filesystem. Other mounted volumes are excluded.';
   else $('scope-hint').textContent='Use the desktop app to scan your own files.';
 }
 function renderSummary() {
@@ -176,6 +187,12 @@ function renderSummary() {
     stat.title=foot;
     stat.append(el('strong','',value),el('small','',label));
     $('summary').append(stat);
+  }
+  const home=s.mac_privacy?.home_node;
+  if(s.scope==='device'&&Number.isInteger(home)&&home>0&&index.nodes[home]?.kind==='folder'){
+    const show=btn('Show Home in map',()=>{view='atlas';drill(home,true);});
+    show.disabled=busy;
+    $('summary').append(show);
   }
 }
 function selectView(next) {
@@ -637,7 +654,8 @@ async function start(command, args={}){
   if(!native||busy)return;
   busy=true;notice=null;refreshTop();if(view==='mounts')render();
   const isPicker=command==='choose_scan_root';
-  setStatus(isPicker?'Opening folder picker':'Starting scan',isPicker?'Select a folder in the native picker.':command==='scan_this_device'?'Reading the startup root. No administrator access is requested.':'Reading the previously selected location.','busy');
+  const detail=isPicker?'Select the exact folder you want to scan.':command==='scan_this_device'?'Reading the startup disk. No administrator access is requested.':command==='scan_home'?'Reading your Home only, without opening protected locations.':'Reading the previously selected location.';
+  setStatus(isPicker?'Opening folder picker':'Starting scan',detail,'busy');
   try{
     await invoke(command,args);
     await poll();
@@ -672,6 +690,7 @@ async function poll(){
   }),240);
 }
 $('device').addEventListener('click',()=>start('scan_this_device'));
+$('home-scan').addEventListener('click',()=>start('scan_home'));
 $('choose').addEventListener('click',()=>start('choose_scan_root',{asMount:false}));
 $('rescan').addEventListener('click',()=>start('rescan_root'));
 $('demo').addEventListener('click',()=>setData(orbitDemo(),true));

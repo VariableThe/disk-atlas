@@ -25,7 +25,7 @@ jobs:
           sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
       - name: Test local frontend model and generate app icon
         run: |
-          node --test tests/model.test.mjs
+          npm test
           node scripts/icons.mjs
       - name: Exercise the browser UI with synthetic data
         if: runner.os == 'Linux'

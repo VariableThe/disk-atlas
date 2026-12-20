@@ -6,3 +6,5 @@
 4. Add a changelog entry and relevant tests. Wait for required checks and review before merging.
 
 Do not include private paths, screenshots from a real machine, credentials, downloaded Pro source or licensed registry configuration in issues or pull requests.
+
+Maintainers: see [the release workflow](docs/releases.md) before publishing or updating the Homebrew tap.

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.0
+
+- Make five-level orbital rings the default allocation view. Label larger sectors, link branch colors to measured share rows, and keep a cobalt dither field visible in the loaded map.
+- Add quick file/folder search and keyboard navigation for the ring hierarchy.
+
 ## 0.2.0
 
 - Start a device scan at `/` with one button. Include the verified local macOS startup Data volume once when available.

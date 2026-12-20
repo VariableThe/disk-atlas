@@ -5,7 +5,7 @@
 - `npm test`: frontend accounting and chart layout, search, age, possible copy and review invariants.
 - `cargo test --manifest-path src-tauri/scanner/Cargo.toml`: read-only fixtures for sparse files, hard links, permissions, link cycles, missing/replaced roots, uncapped traversal with bounded detail indexing, and cancellation.
 - `cargo check --manifest-path src-tauri/Cargo.toml`: native Tauri types and compile-time asset validation.
-- `npm run test:browser`: optional UI test. Install `playwright-core` and Chromium into a separate test tool directory or point `PLAYWRIGHT_CORE` to its installed package and `CHROMIUM` to the executable. The Linux CI job also runs it and attaches synthetic startup and map screenshots. It uses localhost and mocked Tauri calls, not real device contents, and does not attest to a live native startup scan.
+- `npm run test:browser`: optional UI test. Install `playwright-core` and Chromium into a separate test tool directory or point `PLAYWRIGHT_CORE` to its installed package and `CHROMIUM` to the executable. The Linux CI job also runs it and attaches synthetic startup and map screenshots. Before shipping UI changes, inspect both, especially the loaded Rings plot, arc legibility, wave visibility and aligned size/share columns. It uses localhost and mocked Tauri calls, not real device contents, and does not attest to a live native startup scan.
 
 ## Manual desktop acceptance
 
@@ -13,6 +13,6 @@ Use a disposable directory containing nested folders, empty files, a sparse file
 
 Click Scan this Mac/device once and verify the picker does not open. Confirm the scope says startup root only on Linux and shows Mac Data once on a supported Mac. Validate that a distinct mounted filesystem is skipped. Do not grant privacy or administrator permissions just for this test. On a large fixture, confirm the summary totals keep going after the detail index fills, the map identifies rollups, and list views explain that only indexed names are shown.
 
-Change visualizations with the keyboard, drill in and back out, search and stage a file and its parent folder in the review list. Verify no deletion or move. Turn reduced motion on and confirm the hero stops moving.
+Change ring depth, use the arrow keys to move across sectors and between levels, drill in and back out, find a directory with the top search field, and stage a file and its parent folder in the review list. Compare the branch swatch, percent and rank between the plot and contents pane. Verify no deletion or move. Turn reduced motion on and confirm the hero stops moving.
 
 Mount a share you control via the OS with read-only access. Select it from Tailscale mounts, scan, rescan, unmount, then check that the saved entry refuses a replacement path at the same location. Confirm the app did not configure networking or authenticate to the share. Test on both a Mac and a Linux desktop before calling this workflow verified.

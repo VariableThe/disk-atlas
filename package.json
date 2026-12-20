@@ -1,0 +1,13 @@
+{
+  "name": "disk-atlas",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "icons": "node scripts/icons.mjs",
+    "preview": "node scripts/preview.mjs",
+    "test": "node --test tests/model.test.mjs",
+    "test:browser": "node tests/browser.mjs"
+  }
+}

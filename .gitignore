@@ -1,0 +1,10 @@
+target/
+.DS_Store
+.env
+.env.*
+!.env.example
+node_modules/
+test-results/
+*.zip
+src-tauri/gen/schemas/
+src-tauri/icons/

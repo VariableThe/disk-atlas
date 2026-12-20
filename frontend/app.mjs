@@ -1,0 +1,562 @@
+import {
+  bytes, MiB, GiB, createIndex, ageGroups, ageBand, stageReview, summaryOf,
+  searchFiles, possibleCopies, chartItems, squarify, sampleSnapshot, filePath, branch,
+} from './model.mjs';
+import { atlasWave } from './wave.mjs';
+
+const $ = id => document.getElementById(id);
+const invoke = window.__TAURI__?.core?.invoke;
+const native = typeof invoke === 'function';
+const svgNS = 'http://www.w3.org/2000/svg';
+const views = {
+  atlas: ['01 / EXPLORE', 'Disk map', 'Follow the biggest shapes into your folders.'],
+  largest: ['02 / INVESTIGATE', 'Largest files', 'See the biggest space users first.'],
+  copies: ['03 / INVESTIGATE', 'Possible copies', 'Files with the same logical size, grouped for your review.'],
+  age: ['04 / INVESTIGATE', 'File age', 'Group files by when they were last modified.'],
+  search: ['05 / FIND', 'Search', 'Search file names and paths in the current scan.'],
+  review: ['06 / REVIEW', 'Review list', 'Keep track of files and folders to inspect. Nothing is deleted.'],
+  mounts: ['07 / DEVICES', 'Tailscale mounts', 'Scan a remote share that your computer has already mounted.'],
+};
+const chartModes = ['Treemap', 'Sunburst', 'Icicle', 'Bars', 'Table'];
+const colors = ['#2054d8', '#325ec4', '#4c48bd', '#176780', '#6b459f', '#3066a9', '#454689', '#1a7795'];
+const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+let motionOff = reduced.matches;
+let index = null, demo = false, busy = false, canRescan = false;
+let view = 'atlas', chart = 'Treemap', metric = 'allocated', folder = 0, selected = null;
+let staged = [], pageSize = 100, query = '', minSize = 0, age = 'all', savedMounts = [];
+let notice = null;
+
+function el(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+function svg(tag, attrs = {}) {
+  const node = document.createElementNS(svgNS, tag);
+  for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value);
+  return node;
+}
+function btn(label, onClick, className = 'quiet') {
+  const button = el('button', className, label);
+  button.type = 'button';
+  button.addEventListener('click',onClick);
+  return button;
+}
+function empty(title, info) {
+  const container=el('div','empty');
+  container.append(el('b','',title),el('p','',info));
+  return container;
+}
+function readableCount(n) { return Number(n).toLocaleString('en'); }
+function updateMotion() {
+  const disabled = reduced.matches;
+  const inactive=motionOff||disabled;
+  $('motion').textContent=inactive?'Motion off':'Motion on';
+  $('motion').setAttribute('aria-pressed',String(!inactive));
+  $('motion').disabled=disabled;
+  $('motion').title=disabled?'Your operating system requests reduced motion':'Toggle decorative wave motion';
+  setWave(!inactive);
+}
+const setWave=atlasWave($('wave'));
+reduced.addEventListener?.('change',updateMotion);
+$('motion').addEventListener('click',() => { motionOff=!motionOff; updateMotion(); });
+updateMotion();
+
+function setStatus(title, description, kind = '', controls = {}) {
+  $('status').hidden=!title;
+  $('status').dataset.kind=kind;
+  $('status-title').textContent=title;
+  $('status-description').textContent=description;
+  $('cancel').hidden=!controls.cancel;
+  $('cancel').disabled=!!controls.cancelling;
+  $('cancel').textContent=controls.cancelling?'Stopping…':'Cancel scan';
+  $('errors-toggle').hidden=!controls.warnings;
+  if (!controls.warnings) {
+    $('errors').hidden=true;
+    $('errors-toggle').setAttribute('aria-expanded','false');
+  }
+}
+function snapshotStatus() {
+  $('errors').replaceChildren();
+  if (notice) {
+    setStatus(notice.title, notice.description, 'warn');
+    return;
+  }
+  if (!index) { setStatus('',''); return; }
+  const s=index.snapshot;
+  const notes=s.errors+s.skipped;
+  if (demo) { setStatus('Demo disk','Sample data only. No part of your filesystem was opened.'); return; }
+  if (!notes && s.completion==='complete') { setStatus('',''); return; }
+  const labels={
+    partial:'Partial scan',cancelled:'Scan cancelled',entry_limit:'Scan reached the entry limit',complete:'Some entries were skipped',
+  };
+  const count = notes ? readableCount(notes) + ' skipped or unreadable. ' : '';
+  const suffix = s.completion==='entry_limit' ? 'Select a smaller folder to see the rest.' : 'Totals cover only the entries shown.';
+  setStatus(labels[s.completion] || 'Scan notes',count+suffix,'warn',{warnings:s.warnings?.length>0});
+  for(const item of s.warnings??[]){
+    $('errors').append(el('p','',item.reason+' · '+filePath(index,item.node)));
+  }
+  if(notes>(s.warnings?.length??0)) $('errors').append(el('p','', 'Showing a sample of scan notes.'));
+}
+function setData(snapshot, isDemo=false) {
+  index=createIndex(snapshot);
+  demo=isDemo; folder=0; selected=null; staged=[]; pageSize=100; age='all';
+  view='atlas'; notice=null;
+  render(); snapshotStatus();
+}
+function refreshTop() {
+  const mode=$('mode');
+  mode.childNodes[1].textContent=demo?' Demo data':native?' Read-only':' Browser preview';
+  $('choose').disabled=busy||!native;
+  $('choose').title=native?'':'Install the desktop app to scan a real folder';
+  $('demo').disabled=busy;
+  $('rescan').hidden=!canRescan;
+  $('rescan').disabled=busy;
+  $('review-count').textContent=staged.length;
+  $('scan-source').replaceChildren();
+  const source=el('div');
+  const name=busy?'Scan in progress':index?index.nodes[0].name:'No scan yet';
+  source.append(el('strong','',name),el('span','',index?index.snapshot.root:native?'Pick a local folder':'Demo available'));
+  if(index) source.title=index.snapshot.root;
+  $('scan-source').append(el('i','','▰'),source);
+  $('file-foot').textContent=index?(demo?'SYNTHETIC DATA':('SCAN / '+readableCount(index.nodes.length)+' ENTRIES')):'NO DATA LEAVES THIS APP';
+}
+function renderSummary() {
+  $('summary').hidden=!index;
+  $('summary').replaceChildren();
+  if(!index) return;
+  const root=index.nodes[0],s=index.snapshot;
+  for(const [label,value,foot] of [
+    ['ON DISK',bytes(root.allocated),'Allocated filesystem blocks'],
+    ['LOGICAL SIZE',bytes(root.logical),'File sizes, without linked aliases'],
+    ['FILES',readableCount(s.files),'In the selected scope'],
+    ['FOLDERS',readableCount(s.folders),'Including the scan root'],
+  ]){
+    const stat=el('div','stat');
+    stat.append(el('small','',label),el('strong','',value),el('span','',foot));
+    $('summary').append(stat);
+  }
+}
+function selectView(next) {
+  view=next; pageSize=100;
+  if(next==='mounts') refreshMounts();
+  render();
+}
+function segment(group, options, picked, onPick) {
+  const box=el('div','segment');
+  box.setAttribute('role','group');
+  box.setAttribute('aria-label',group);
+  for(const [value,label] of options) {
+    const button=btn(label,()=>onPick(value),'');
+    button.setAttribute('aria-pressed',String(value===picked));
+    box.append(button);
+  }
+  return box;
+}
+function render() {
+  refreshTop(); renderSummary();
+  document.querySelectorAll('#nav [data-view]').forEach(button=>{
+    if(button.dataset.view===view) button.setAttribute('aria-current','page');
+    else button.removeAttribute('aria-current');
+  });
+  const [id,title,description]=views[view];
+  $('view-overline').textContent=id;
+  $('view-title').textContent=title;
+  $('view-description').textContent=description;
+  const body=$('view-body'), controls=$('view-controls');
+  body.replaceChildren(); controls.replaceChildren();
+  if(view==='mounts'){
+    renderMounts(body);
+  }else if(!index){
+    body.append(empty('No disk loaded','Choose a local folder, or open the demo to try out the maps.'));
+  }else{
+    if(view==='atlas'){
+      controls.append(segment('Visualization',chartModes.map(mode=>[mode,mode]),chart,m=>{
+        chart=m; render();
+        controls.querySelector('[aria-label="Visualization"] [aria-pressed="true"]')?.focus();
+      }));
+    }
+    if(view!=='copies'&&view!=='review'){
+      controls.append(segment('Size measurement',[['allocated','On disk'],['logical','Logical']],metric,m=>{
+        metric=m; render();
+        controls.querySelector('[aria-label="Size measurement"] [aria-pressed="true"]')?.focus();
+      }));
+    }
+    if(view==='atlas') renderAtlas(body);
+    if(view==='largest'||view==='search') renderSearch(body);
+    if(view==='copies') renderCopies(body);
+    if(view==='age') renderAge(body);
+    if(view==='review') renderReview(body);
+  }
+  renderSelection();
+}
+function focusCrumb(){ document.querySelector('.crumbs [aria-current]')?.focus(); }
+function drill(id, focus=false){
+  folder=id; selected=null; pageSize=100; render();
+  if(focus) focusCrumb();
+}
+function chooseNode(id, focus=false){
+  const n=index.nodes[id];
+  if(n.kind==='folder'&&view==='atlas') { drill(id,focus); return; }
+  selected=id;
+  $('view-body').querySelectorAll('.row[data-id]').forEach(button=>{
+    button.setAttribute('aria-pressed',String(Number(button.dataset.id)===id));
+  });
+  renderSelection(focus);
+}
+function renderCrumbs(body) {
+  const crumbs=el('div','crumbs');
+  crumbs.setAttribute('role','navigation');
+  crumbs.setAttribute('aria-label','Folder path');
+  branch(index,folder).forEach((id,i)=>{
+    if(i) crumbs.append(el('span','','›'));
+    const b=btn(index.nodes[id].name,()=>drill(id,true),'');
+    if(id===folder) b.setAttribute('aria-current','location');
+    crumbs.append(b);
+  });
+  if(folder!==0){
+    const inspect=btn('Review this folder',()=>{ selected=folder; renderSelection(true); });
+    crumbs.append(inspect);
+  }
+  body.append(crumbs);
+}
+function rows(ids, options={}) {
+  const pane=el('div','atlas-list');
+  const title=el('div','list-head');
+  title.append(el('span','',options.title??'NAME'),el('span','',options.forceLogical?'LOGICAL':metric==='logical'?'LOGICAL':'ON DISK'));
+  pane.append(title);
+  const scroller=el('div',options.compact?'list-body':'list-body long-list');
+  for(const id of ids.slice(0,options.limit??pageSize)){
+    const n=index.nodes[id], isFolder=n.kind==='folder', isSkipped=n.kind==='skipped';
+    const select=btn('',()=>chooseNode(id,true),'row');
+    select.dataset.id=id;
+    select.setAttribute('aria-pressed',String(selected===id));
+    const path=filePath(index,id);
+    const filename=el('span','filename');
+    const icon=el('i','',isFolder?'▱':isSkipped?'⊘':'▧'); icon.setAttribute('aria-hidden','true');
+    const labels=el('span');
+    labels.append(el('strong','',n.name+(n.hard_link_alias?' · link':'')));
+    if(options.paths||isSkipped) labels.append(el('small','',isSkipped?'Skipped during scan':path));
+    filename.append(icon,labels);
+    const amount=el('span','size',isSkipped?'—':bytes(n[options.forceLogical?'logical':metric]));
+    select.title=path;
+    select.append(filename,amount);
+    scroller.append(select);
+  }
+  pane.append(scroller);
+  if(!ids.length) pane.append(empty('No matches','Try clearing a filter or choosing another folder.'));
+  const shown=options.limit??pageSize;
+  if(ids.length>shown){
+    const more=el('div','more','Showing '+readableCount(shown)+' of '+readableCount(ids.length));
+    if(!options.fixed) more.append(btn('Show 100 more',()=>{pageSize+=100;render();}));
+    pane.append(more);
+  }
+  return pane;
+}
+function renderAtlas(body){
+  renderCrumbs(body);
+  const ids=[...index.children[folder]].sort((a,b)=>index.nodes[b][metric]-index.nodes[a][metric]||a-b);
+  if(chart==='Table'){
+    body.append(rows(ids,{paths:true})); return;
+  }
+  const region=el('div','atlas-region'), canvas=el('div','chart-frame');
+  const items=chartItems(index,folder,metric);
+  const renderChart={Treemap:treemap,Sunburst:sunburst,Icicle:icicle,Bars:bars}[chart];
+  canvas.append(items.length?renderChart(items):empty('No blocks to show','Use the table to inspect empty files and skipped entries.'));
+  if(items.some(item=>item.id==null)) canvas.append(el('p','chart-note','Small entries share one group. The table lists each item.'));
+  region.append(canvas,rows(ids,{compact:true,title:'FOLDER CONTENTS'}));
+  body.append(region);
+}
+function tile(item, i, color=colors[i%colors.length]){
+  const button=btn('',()=>{ if(item.id!=null) chooseNode(item.id,true); },'tile');
+  button.disabled=item.id==null;
+  button.style.backgroundColor=color;
+  const label=item.name+', '+bytes(item.value);
+  button.title=label;
+  button.setAttribute('aria-label',label);
+  button.append(el('strong','',item.name),el('small','',bytes(item.value)));
+  return button;
+}
+function treemap(items){
+  const frame=el('div','treemap');
+  for(const [i,item] of squarify(items).entries()){
+    const button=tile(item,i);
+    const L=Math.min(100,item.x/10),T=Math.min(100,item.y/5.15),W=Math.max(0,item.w/10),H=Math.max(0,item.h/5.15);
+    Object.assign(button.style,{left:L+'%',top:T+'%',width:'calc('+W+'% - 2px)',height:'calc('+H+'% - 2px)'});
+    if(W<14||H<12) button.classList.add('micro');
+    frame.append(button);
+  }
+  return frame;
+}
+function icicle(items){
+  const frame=el('div','treemap');
+  function draw(sub,left,width,depth,shade){
+    const total=sub.reduce((s,entry)=>s+entry.value,0);
+    let offset=0;
+    for(const [i,item] of sub.entries()){
+      const w=item.value/total*width, x=left+offset;
+      const tone=shade??colors[i%colors.length];
+      const button=tile(item,i,tone);
+      Object.assign(button.style,{left:x+'%',top:depth*33.333+'%',width:'calc('+w+'% - 2px)',height:'calc(33.333% - 2px)'});
+      if(w<12) button.classList.add('micro');
+      if(depth) button.style.filter='brightness('+(1-depth*.13)+')';
+      frame.append(button);
+      if(depth<2&&item.id!=null&&index.nodes[item.id].kind==='folder'&&w>=2){
+        draw(chartItems(index,item.id,metric,14),x,w,depth+1,tone);
+      }
+      offset+=w;
+    }
+  }
+  draw(items,0,100,0,null);
+  return frame;
+}
+function bars(items){
+  const frame=el('div','bars-chart');
+  for(const [i,item] of items.entries()){
+    const button=btn('',()=>{ if(item.id!=null) chooseNode(item.id,true); },'chartbar');
+    button.disabled=item.id==null;
+    button.title=item.name+', '+bytes(item.value);
+    const progress=el('span','chartbar-track');
+    const ink=el('i');
+    ink.style.width=(100*item.value/items[0].value)+'%';
+    ink.style.backgroundColor=colors[i%colors.length];
+    progress.append(ink);
+    button.append(el('span','',item.name),progress,el('span','',bytes(item.value)));
+    frame.append(button);
+  }
+  return frame;
+}
+function point(r, a) { return [160+Math.cos(a)*r,160+Math.sin(a)*r]; }
+function ringPath(a,b,r,R){
+  const large=+(b-a>Math.PI),P=point(R,a),Q=point(R,b),U=point(r,b),V=point(r,a);
+  return 'M'+P.join(',')+'A'+R+','+R+' 0 '+large+' 1 '+Q.join(',')+'L'+U.join(',')+'A'+r+','+r+' 0 '+large+' 0 '+V.join(',')+'Z';
+}
+function interactiveSVG(node, label, action){
+  node.setAttribute('role','button'); node.setAttribute('tabindex','0'); node.setAttribute('aria-label',label);
+  node.addEventListener('click',action);
+  node.addEventListener('keydown',e=>{ if(e.key==='Enter'||e.key===' '){ e.preventDefault();action(); } });
+}
+function sunburst(items){
+  const frame=el('div','sunburst');
+  const graph=svg('svg',{viewBox:'0 0 320 320',role:'group','aria-label':'Sunburst folder chart'});
+  function draw(sub,first,last,depth,shade){
+    const total=sub.reduce((s,entry)=>s+entry.value,0);
+    let a=first;
+    for(const [i,item] of sub.entries()){
+      const extent=item.value/total*(last-first), b=a+extent, lastAngle=Math.min(b,a+Math.PI*2-.0001);
+      const color=shade??colors[i%colors.length];
+      const wedge=svg('g');
+      const label=item.name+', '+bytes(item.value);
+      const t=svg('title');t.textContent=label;
+      const inside=58+depth*31, outside=inside+30;
+      wedge.append(t,svg('path',{d:ringPath(a,lastAngle,inside,outside),fill:color,opacity:1-depth*.15}));
+      if(item.id!=null) interactiveSVG(wedge,label,()=>chooseNode(item.id,true));
+      graph.append(wedge);
+      if(depth<2&&extent>.06&&item.id!=null&&index.nodes[item.id].kind==='folder'){
+        draw(chartItems(index,item.id,metric,12),a,lastAngle,depth+1,color);
+      }
+      a=b;
+    }
+  }
+  draw(items,-Math.PI/2,Math.PI*1.5,0,null);
+  const center=svg('g'),big=svg('text',{x:160,y:161,class:'center'}),small=svg('text',{x:160,y:181,class:'center small'});
+  big.textContent=bytes(index.nodes[folder][metric]);
+  small.textContent=folder===0?'SCAN TOTAL':'UP A FOLDER';
+  center.append(svg('circle',{cx:160,cy:160,r:52,class:'disc'}),big,small);
+  if(folder!==0) interactiveSVG(center,'Go up one folder',()=>drill(index.nodes[folder].parent,true));
+  graph.append(center);frame.append(graph);
+  return frame;
+}
+function renderSearch(body){
+  const filters=el('div','filter-line');
+  const label=el('label','',view==='search'?'Search files':'Filter');
+  const input=el('input'); input.type='search'; input.id='search-input'; input.placeholder='File name or folder'; input.value=query;
+  label.append(input);
+  const minLabel=el('label','','Minimum size');
+  const select=el('select');
+  for(const [size,text] of [[0,'Any size'],[MiB,'1 MiB'],[100*MiB,'100 MiB'],[GiB,'1 GiB']]){
+    const option=el('option','',text); option.value=size; select.append(option);
+  }
+  select.value=minSize;
+  minLabel.append(select);
+  const count=el('output');count.setAttribute('aria-live','polite');
+  filters.append(label,minLabel,count);
+  const results=el('div');
+  let pending;
+  function show(){
+    const matches=searchFiles(index,query,metric,minSize);
+    results.replaceChildren(rows(matches,{paths:true}));
+    count.textContent=readableCount(matches.length)+' files';
+  }
+  input.addEventListener('input',()=>{
+    query=input.value;pageSize=100;clearTimeout(pending);
+    pending=setTimeout(()=>{if(results.isConnected)show();},110);
+  });
+  select.addEventListener('change',()=>{minSize=Number(select.value);pageSize=100;show();});
+  body.append(filters,results); show();
+}
+function renderCopies(body){
+  const groups=possibleCopies(index);
+  body.append(el('p','notice','A matching size is only a lead, not proof of identical contents. Hard-link aliases and empty files are excluded.'));
+  if(!groups.length){body.append(empty('No size matches','No regular files shared a nonzero logical size.'));return;}
+  for(const [i,group] of groups.slice(0,pageSize).entries()){
+    const detail=el('details','group');
+    const summary=el('summary','',bytes(group.size)+' per file');
+    summary.append(el('small','',readableCount(group.ids.length)+' candidates'));
+    detail.append(summary);
+    // Populate only the group being inspected, rather than every file at once.
+    const load=()=>{if(!detail.querySelector('.atlas-list')) detail.append(rows(group.ids,{paths:true,forceLogical:true,limit:pageSize}));};
+    detail.addEventListener('toggle',()=>{if(detail.open)load();});
+    if(i===0){detail.open=true;load();}
+    body.append(detail);
+  }
+  if(groups.length>pageSize) body.append(btn('Show more groups',()=>{pageSize+=100;render();}));
+}
+function renderAge(body){
+  const distribution=el('div','age-band-list');
+  for(const group of ageGroups(index,metric)){
+    const toggle=btn('',()=>{age=age===group.id?'all':group.id;pageSize=100;render();},'age-band');
+    if(age===group.id) toggle.setAttribute('aria-pressed','true');
+    toggle.append(el('small','',group.label),el('strong','',bytes(group.value)),el('small','',group.count+' files'));
+    distribution.append(toggle);
+  }
+  body.append(distribution);
+  const ids=searchFiles(index,'',metric).filter(id=> age==='all'||ageBand(index.nodes[id],index.snapshot.generated)===age);
+  body.append(rows(ids,{paths:true}));
+}
+function renderReview(body){
+  const total=summaryOf(index,staged);
+  body.append(el('p','notice',staged.length+' staged · '+bytes(total.allocated)+' reported on disk · '+bytes(total.logical)+' logical. Not a reclaimable-space estimate.'));
+  if(!staged.length){body.append(empty('Nothing staged','Select an item in a map or list and choose Add to review.'));return;}
+  const clear=btn('Clear review list',()=>{staged=[];render();});
+  const filters=el('div','filter-line');filters.append(clear);
+  body.append(filters,rows(staged,{paths:true}));
+}
+function renderSelection(focus=false){
+  const panel=$('selection');
+  const n=selected!=null&&index?.nodes[selected];
+  panel.hidden=!n;
+  panel.replaceChildren();
+  if(!n)return;
+  const item=el('div');
+  item.append(el('h3','',n.name),el('p','',filePath(index,selected)));
+  item.append(el('p','',n.kind==='skipped'?'Not scanned':(bytes(n.allocated)+' on disk · '+bytes(n.logical)+' logical'+(n.incomplete?' · incomplete':''))));
+  if(n.hard_link_alias)item.append(el('p','','This path refers to a file counted elsewhere in this scan.'));
+  const actions=el('div','selection-actions');
+  const current=selected;
+  if(staged.includes(current)){
+    actions.append(btn('Remove from review',()=>{staged=staged.filter(id=>id!==current);render();renderSelection(true);}));
+  }else if(n.kind!=='skipped'){
+    const add=btn('Add to review',()=>{
+      const next=stageReview(index,staged,current);
+      if(next===staged){
+        setStatus('Already covered','A parent folder already in the review list includes this item.');
+        return;
+      }
+      staged=next;render();renderSelection(true);
+    },'primary');
+    add.disabled=current===0;
+    actions.append(add);
+  }
+  actions.append(btn('Close',()=>{selected=null;renderSelection();}));
+  panel.append(item,actions);
+  if(focus){panel.scrollIntoView({block:'nearest'});panel.querySelector('button:not([disabled])')?.focus({preventScroll:true});}
+}
+
+async function refreshMounts(){
+  if(!native)return;
+  try{
+    savedMounts=await invoke('list_mounts');
+    if(view==='mounts')render();
+  }catch(error){
+    notice={title:'Mount list unavailable',description:String(error)};snapshotStatus();
+  }
+}
+function renderMounts(body){
+  body.append(el('p','notice','Mount your share in Finder or your Linux file manager first. Pick the mounted folder itself, not its parent. Disk Atlas never scans your tailnet or manages credentials.'));
+  const actions=el('div','filter-line');
+  const add=btn('Add mounted folder',()=>start('choose_scan_root',{asMount:true}),'primary');
+  add.disabled=!native||busy;
+  actions.append(add,el('span','',native?'Saved until the app exits.':'Available in the desktop app.'));
+  body.append(actions);
+  if(!savedMounts.length){
+    body.append(empty('No mounts added','A saved mount can be rescanned without choosing its folder again during this session.'));
+  }
+  for(const mount of savedMounts){
+    const row=el('div','filter-line');
+    const scan=btn('Scan '+mount.label,()=>start('scan_mount',{id:mount.id}));
+    const remove=btn('Forget',async()=>{
+      try{await invoke('forget_mount',{id:mount.id});canRescan=false;await refreshMounts();}
+      catch(error){notice={title:'Could not forget mount',description:String(error)};snapshotStatus();}
+    });
+    scan.disabled=busy;remove.disabled=busy;
+    row.append(scan,remove);body.append(row);
+  }
+}
+
+async function start(command, args={}){
+  if(!native||busy)return;
+  busy=true;notice=null;refreshTop();if(view==='mounts')render();
+  setStatus('Opening scanner','Choose a location in the desktop folder picker.','busy');
+  try{
+    await invoke(command,args);
+    await poll();
+  }catch(error){
+    finish();notice={title:'Could not scan',description:String(error)};snapshotStatus();
+  }
+}
+function finish(){busy=false;refreshTop();if(view==='mounts')render();}
+async function poll(){
+  const message=await invoke('scan_status');
+  switch(message.phase){
+    case 'choosing':
+      setStatus('Choose a folder','The selected folder is the only place this scan will look.','busy');
+      break;
+    case 'running':
+      setStatus(message.cancelling?'Stopping scan…':'Scanning…',readableCount(message.visited)+' entries examined','busy',{cancel:true,cancelling:message.cancelling});
+      break;
+    case 'ready':
+      canRescan=true;finish();setData(message.snapshot);await refreshMounts();return;
+    case 'error':
+      finish();notice={title:'Scan could not finish',description:message.message};snapshotStatus();return;
+    case 'idle':
+    case 'picker_closed':
+      finish();snapshotStatus();return;
+    default:
+      throw new Error('The scanner returned an unexpected status.');
+  }
+  setTimeout(()=>poll().catch(error=>{
+    finish();notice={title:'Scanner stopped responding',description:String(error)};snapshotStatus();
+  }),240);
+}
+$('choose').addEventListener('click',()=>start('choose_scan_root',{asMount:false}));
+$('rescan').addEventListener('click',()=>start('rescan_root'));
+$('demo').addEventListener('click',()=>setData(sampleSnapshot(),true));
+$('cancel').addEventListener('click',async()=>{
+  if(!native||!busy)return;
+  try{$('cancel').disabled=true;await invoke('cancel_scan');}
+  catch(error){$('cancel').disabled=false;setStatus('Could not stop scan',String(error),'warn',{cancel:true});}
+});
+$('errors-toggle').addEventListener('click',()=>{
+  const show=$('errors').hidden;
+  $('errors').hidden=!show;
+  $('errors-toggle').setAttribute('aria-expanded',String(show));
+});
+$('nav').addEventListener('click',event=>{
+  const b=event.target.closest('[data-view]');
+  if(b)selectView(b.dataset.view);
+});
+document.addEventListener('keydown',event=>{
+  if(event.key==='/'&&index&&!['INPUT','TEXTAREA','SELECT'].includes(document.activeElement.tagName)){
+    event.preventDefault();selectView('search');$('search-input')?.focus();
+  }
+  if(event.key==='Escape'&&selected!=null){selected=null;renderSelection();}
+});
+if(!native){
+  $('hero-copy').textContent='Explore the maps with a sample disk. Scanning your own files needs the desktop app.';
+  if(new URLSearchParams(location.search).get('demo')==='1')setData(sampleSnapshot(),true);
+  else render();
+}else{
+  render();
+}

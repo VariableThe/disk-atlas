@@ -1,4 +1,5 @@
 import { bytes, chartItems, GiB, day, sampleSnapshot } from './model.mjs';
+import { contrastInk, contrastRatio } from './color.mjs';
 
 // A sector's angle measures bytes. Depth is an actual folder level.
 const TAU = 2 * Math.PI;
@@ -21,9 +22,11 @@ function shade(color, depth, ordinal){
 }
 
 function inkFor(fill){
-  const srgb=asRGB(fill).map(x=>x/255);
-  const L=srgb.map(x=>x<=.04045?x/12.92:((x+.055)/1.055)**2.4);
-  return (.2126*L[0]+.7152*L[1]+.0722*L[2])>.25?'#0a1932':'#f7fbff';
+  const color=asRGB(fill),light='#f7fbff',dark='#0a1932';
+  const lightContrast=contrastRatio(color,asRGB(light)),darkContrast=contrastRatio(color,asRGB(dark));
+  if(lightContrast>=4.5&&lightContrast>=darkContrast)return light;
+  if(darkContrast>=4.5)return dark;
+  return contrastInk(color);
 }
 
 export function sectorPath(first,last,inner,outer){

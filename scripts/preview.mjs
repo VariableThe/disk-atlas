@@ -7,6 +7,7 @@ const files = {
   '/app.mjs':'text/javascript; charset=utf-8', '/model.mjs':'text/javascript; charset=utf-8',
   '/wave.mjs':'text/javascript; charset=utf-8', '/atlas.svg':'image/svg+xml',
   '/orbit.mjs':'text/javascript; charset=utf-8', '/preferences.mjs':'text/javascript; charset=utf-8',
+  '/color.mjs':'text/javascript; charset=utf-8', '/accent-picker.mjs':'text/javascript; charset=utf-8',
   '/fonts/space-grotesk-variable.woff2':'font/woff2',
 };
 

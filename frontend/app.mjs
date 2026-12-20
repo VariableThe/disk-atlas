@@ -4,7 +4,9 @@ import {
 } from './model.mjs';
 import { atlasWave } from './wave.mjs';
 import { orbitLayout, orbitScene, orbitDemo } from './orbit.mjs';
-import { DEFAULT_PREFS, MAP_VIEWS, PALETTES, TEXTURES, readPreferences, savePreferences, validatePreferences } from './preferences.mjs';
+import { DEFAULT_PREFS, MAP_VIEWS, PALETTES, TEXTURES, paletteFor, readPreferences, savePreferences, validatePreferences } from './preferences.mjs';
+import { contrastInk, hexToRgb } from './color.mjs';
+import { bindAccentPicker } from './accent-picker.mjs';
 
 const $ = id => document.getElementById(id);
 const invoke = window.__TAURI__?.core?.invoke;
@@ -28,7 +30,9 @@ const views = {
 const paletteFill=['#45536D','#33415B','#53637A','#374357','#55637F','#2E3C55','#465878'];
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 let defaults=readPreferences();
-const palette=()=>PALETTES[defaults.accent];
+let currentPalette=paletteFor(defaults);
+const palette=()=>currentPalette;
+let pendingCustomHex=null,customTimer=0,accentPicker=null;
 function chartColor(index){
   const slot=index%(paletteFill.length+1);
   return slot===0?palette().accent:paletteFill[slot-1];
@@ -95,37 +99,67 @@ function applyAppearance(){
   const accent=palette(),css=document.documentElement.style;
   css.setProperty('--blue',accent.accent);
   css.setProperty('--accent-hover',accent.hover);
+  css.setProperty('--primary-ink',accent.ink??'#FFFFFF');
   css.setProperty('--cobalt-text',accent.focus);
   css.setProperty('--accent-value',accent.value);
   wave.setAppearance(accent.wave,TEXTURES[defaults.texture]);
   updateMotion();
 }
-function syncSettings(){
+function syncSettings(keepEditor=false){
   for(const input of $('settings-accents').querySelectorAll('input'))input.checked=input.value===defaults.accent;
   for(const key of ['texture','motion','map','metric'])$('setting-'+key).value=defaults[key];
+  const custom=defaults.accent==='custom',remembered=defaults.customAccent??palette().accent;
+  $('custom-accent-editor').hidden=!custom;
+  $('settings-dialog').classList.toggle('with-accent-editor',custom);
+  $('accent-custom-chip').style.backgroundColor=remembered;
+  if(custom&&!keepEditor)accentPicker.load(remembered);
 }
-function changePreferences(patch,reset=false){
+function changePreferences(patch,reset=false,keepEditor=false){
   const previous=defaults;
   defaults=validatePreferences(reset?DEFAULT_PREFS:{...previous,...patch});
+  const toneChanged=defaults.accent!==previous.accent||(
+    defaults.accent==='custom'&&defaults.customAccent!==previous.customAccent);
+  if(toneChanged)currentPalette=paletteFor(defaults);
   const saved=savePreferences(defaults);
   $('settings-note').textContent=saved?'Saved on this device.':'Applied for this session. Storage is unavailable.';
-  if(defaults.accent!==previous.accent||defaults.texture!==previous.texture)applyAppearance();
+  if(toneChanged||defaults.texture!==previous.texture)applyAppearance();
   else if(defaults.motion!==previous.motion)updateMotion();
   if(reset||defaults.map!==previous.map)chart=defaults.map;
   if(reset||defaults.metric!==previous.metric)metric=defaults.metric;
-  syncSettings();
-  if(index&&(reset||defaults.accent!==previous.accent||defaults.map!==previous.map||defaults.metric!==previous.metric))render();
+  syncSettings(keepEditor);
+  if(index&&(reset||toneChanged||defaults.map!==previous.map||defaults.metric!==previous.metric))render();
+}
+function flushCustomColor(){
+  if(customTimer)clearTimeout(customTimer);
+  const color=pendingCustomHex;
+  pendingCustomHex=null;customTimer=0;
+  if(defaults.accent==='custom'&&color&&color!==defaults.customAccent){
+    changePreferences({customAccent:color},false,true);
+  }
+}
+function queueCustomColor(color){
+  pendingCustomHex=color;
+  $('accent-custom-chip').style.backgroundColor=color;
+  // The editor paints each input immediately. Coalesce app rendering and
+  // local storage writes during a pointer drag or fast text edits.
+  if(!customTimer)customTimer=setTimeout(flushCustomColor,65);
+}
+function discardCustomColor(){
+  if(customTimer)clearTimeout(customTimer);
+  pendingCustomHex=null;customTimer=0;accentPicker.cancel();
 }
 function openSettings(){
   const dialog=$('settings-dialog');
   if(!dialog.open){syncSettings();dialog.showModal();}
 }
 function setUpSettings(){
-  for(const [id,accent] of Object.entries(PALETTES)){
+  accentPicker=bindAccentPicker($('custom-accent-editor'),queueCustomColor);
+  for(const [id,accent] of [...Object.entries(PALETTES),['custom',{name:'Custom',accent:PALETTES.cobalt.accent}]]){
     const option=el('label','accent-preset');
     const input=el('input');input.type='radio';input.name='accent';input.value=id;
     const chip=el('span','accent-card'),swatch=el('i');
     swatch.style.backgroundColor=accent.accent;swatch.setAttribute('aria-hidden','true');
+    if(id==='custom')swatch.id='accent-custom-chip';
     chip.append(swatch,el('span','',accent.name));option.append(input,chip);
     $('settings-accents').append(option);
   }
@@ -134,10 +168,21 @@ function setUpSettings(){
   }
   $('settings-open').addEventListener('click',openSettings);
   $('settings-form').addEventListener('change',({target})=>{
-    if(Object.hasOwn(DEFAULT_PREFS,target.name))changePreferences({[target.name]:target.value});
+    if(!Object.hasOwn(DEFAULT_PREFS,target.name))return;
+    flushCustomColor();
+    if(target.name==='accent'){
+      accentPicker.cancel();
+      if(target.value==='custom'){
+        changePreferences({accent:'custom',customAccent:defaults.customAccent??palette().accent});
+        return;
+      }
+    }
+    changePreferences({[target.name]:target.value});
   });
-  $('settings-reset').addEventListener('click',()=>changePreferences({},true));
-  $('settings-dialog').addEventListener('close',()=>$('settings-open').focus());
+  $('settings-reset').addEventListener('click',()=>{discardCustomColor();changePreferences({},true);});
+  $('settings-dialog').addEventListener('close',()=>{
+    accentPicker.cancel();flushCustomColor();$('settings-open').focus();
+  });
   syncSettings();applyAppearance();
 }
 setUpSettings();
@@ -457,6 +502,7 @@ function tile(item, i, color=chartColor(i)){
   button.disabled=item.id==null;
   if(item.id==null) button.classList.add('tile-summary');
   button.style.backgroundColor=color;
+  if(defaults.accent==='custom')button.style.setProperty('--tile-ink',contrastInk(hexToRgb(color)));
   const label=item.name+', '+bytes(item.value);
   button.title=label;
   button.setAttribute('aria-label',label);

@@ -1,3 +1,5 @@
+import { customPalette, normalizeHex } from "./color.mjs";
+
 // Only explicit display choices are persisted in this window's local storage.
 export const PREF_KEY='disk-atlas.preferences.v1';
 export const MAP_VIEWS=['Rings','Treemap','Icicle','Bars','Table'];
@@ -11,18 +13,24 @@ export const PALETTES=Object.freeze({
   copper: {name:'Copper',accent:'#995720',hover:'#AA6429',focus:'#E8AD82',value:'#F3C19D',
     wave:{square:[[53,30,29],[86,47,33],[130,71,39],[198,113,66]],echo:[[52,33,34],[87,52,44],[135,80,56],[192,125,78]]}},
 });
-export const DEFAULT_PREFS=Object.freeze({accent:'cobalt',texture:'dither',motion:'system',map:'Rings',metric:'allocated'});
+export const DEFAULT_PREFS=Object.freeze({accent:'cobalt',texture:'dither',motion:'system',map:'Rings',metric:'allocated',customAccent:null});
+export function paletteFor(preferences){
+  if(preferences.accent==='custom'&&preferences.customAccent)return customPalette(preferences.customAccent);
+  return Object.hasOwn(PALETTES,preferences.accent)?PALETTES[preferences.accent]:PALETTES.cobalt;
+}
 export function validatePreferences(value){
   const v=value&&typeof value==='object'&&!Array.isArray(value)?value:{};
   function get(key,allowed){
     return Object.hasOwn(v,key)&&allowed.includes(v[key])?v[key]:DEFAULT_PREFS[key];
   }
+  const customAccent=Object.hasOwn(v,'customAccent')?normalizeHex(v.customAccent):null;
   return {
-    accent:get('accent',Object.keys(PALETTES)),
+    accent:get('accent',customAccent?[...Object.keys(PALETTES),'custom']:Object.keys(PALETTES)),
     texture:get('texture',Object.keys(TEXTURES)),
     motion:get('motion',['system','paused']),
     map:get('map',MAP_VIEWS),
     metric:get('metric',['allocated','logical']),
+    customAccent,
   };
 }
 export function readPreferences(storage){

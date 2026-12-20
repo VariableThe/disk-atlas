@@ -10,7 +10,7 @@ A read-only disk explorer for macOS and Linux. Rust scans the filesystem; a loca
 - Find **possible copies** by matching nonzero logical sizes. It does not hash or read file contents, so a match is not proof that files are identical.
 - Stage files or folders in a session-only review list. Parent and child are never counted twice in the list. The app cannot delete, trash or move files.
 - Revisit explicitly selected mounted shares from the session-only Tailscale mounts view. The OS manages connectivity and permissions.
-- Set the accent, background texture, motion, default map and size display in **Settings**. Display preferences are stored locally, with no account or tracking. Close scan details when you are done; scan limits remain visible.
+- Set the accent, background texture, motion, default map and size display in **Settings**. **Custom** offers a hue wheel, HSV, RGB and hex fields, a system color picker, and a screen eyedropper where the webview supports it. Display preferences are stored locally, with no account or tracking. Close scan details when you are done; scan limits remain visible.
 
 ## Try the UI
 

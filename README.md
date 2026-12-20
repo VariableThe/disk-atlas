@@ -9,7 +9,7 @@ A read-only disk explorer for macOS and Linux. Rust scans the filesystem; a loca
 - Sort the largest indexed files, search paths, filter by minimum size and see file age. On very large scans, extra entries contribute to totals without having individual rows.
 - Find **possible copies** by matching nonzero logical sizes. It does not hash or read file contents, so a match is not proof that files are identical.
 - Stage files or folders in a session-only review list. Parent and child are never counted twice in the list. The app cannot delete, trash or move files.
-- Revisit explicitly selected mounted shares from the session-only Tailscale mounts view. The OS manages connectivity and permissions.
+- Save up to 24 mounted folders in **Tailscale mounts** and revisit them after reopening Disk Atlas. The OS manages connectivity and permissions.
 - Set the accent, background texture, motion, default map and size display in **Settings**. **Custom** offers a hue wheel, HSV, RGB and hex fields, a system color picker, and a screen eyedropper where the webview supports it. Display preferences are stored locally, with no account or tracking. Close scan details when you are done; scan limits remain visible.
 
 ## Try the UI
@@ -27,7 +27,11 @@ No additional npm packages or credentials are needed for the included UI. The re
 
 ## Tailscale-mounted shares
 
-Connect to your tailnet and mount your authorized filesystem share through your operating system first. On the desktop, open **Tailscale mounts → Add mounted folder**, then select a folder **inside the mounted share**. The app remembers that folder until it closes. It binds rescans to the directory identity it originally opened; if it changed or was disconnected, reselect only after remounting. Disk Atlas does not discover devices, open network shares itself, install Tailscale, expose ports or store credentials. It consumes the mounted folder through ordinary filesystem reads.
+Mount your authorized share in Finder or your Linux file manager first. In **Tailscale mounts → Add mounted folder**, choose the folder on the share, not its parent. After the scan, Disk Atlas remembers it on this computer until you choose **Forget**. To scan once without saving a bookmark, use **Choose folder** instead.
+
+Reopening Disk Atlas or viewing the list does not open, connect to or scan a share. Click **Scan** to check and read the selected folder. If the share is offline, its bookmark stays in the list. After rebooting the computer or remounting a volume, check that the right share is mounted and use **Add mounted folder** again if prompted. Confirming the same location updates its existing bookmark. A different path adds a new one. **Forget** works offline and never unmounts a volume or deletes files.
+
+Only the native app stores bookmarks, in the owner-only `mounts/saved.json` under its app config directory. The local folder path includes the name used as its label, and the filesystem and boot-session identifiers help prevent an accidental scan of a replacement. The file is not encrypted; treat it as private. Scan results, credentials and connection settings are not saved. The app never discovers devices, configures networking or gives itself additional access. If the list is invalid, the app leaves it untouched; ordinary scans still work.
 
 ## What "Scan this device" covers
 
@@ -39,6 +43,6 @@ Linux **Scan this device** stays on its startup root filesystem. Neither platfor
 
 ## Scan behavior
 
-Allocated size is filesystem-reported 512-byte blocks. Logical size is file length, with extra hard links excluded from both totals. Reflinks, compression, reserved space and snapshots can make allocation differ from actual space recoverable. The scan skips symbolic links, special files and nested filesystems outside the selected scope. There is **no folder-size or ordinary entry-count cutoff**. A bounded detail index keeps the window usable when you scan a large disk. Extra file and folder records roll into the nearest indexed folder; their bytes still count in totals. The interface says when entries were rolled up, and search, age, possible copies and largest-file lists include indexed names only. Unreadable paths, cancellation, deep directories and the extreme identity-tracking guard report partial coverage rather than probing with elevated privileges. Network/filesystem calls can delay cancellation until the OS returns control. App metadata is kept in memory; on-disk files and mounts are not modified.
+Allocated size is filesystem-reported 512-byte blocks. Logical size is file length, with extra hard links excluded from both totals. Reflinks, compression, reserved space and snapshots can make allocation differ from actual space recoverable. The scan skips symbolic links, special files and nested filesystems outside the selected scope. There is **no folder-size or ordinary entry-count cutoff**. A bounded detail index keeps the window usable when you scan a large disk. Extra file and folder records roll into the nearest indexed folder; their bytes still count in totals. The interface says when entries were rolled up, and search, age, possible copies and largest-file lists include indexed names only. Unreadable paths, cancellation, deep directories and the extreme identity-tracking guard report partial coverage rather than probing with elevated privileges. Network/filesystem calls can delay cancellation until the OS returns control. Scan results stay in memory. The app only writes its own preferences and bookmarks, never the files being scanned.
 
 See [contributing](CONTRIBUTING.md), [changelog](CHANGELOG.md) and [design notes](docs/design.md).

@@ -1,6 +1,8 @@
 //! Read-only, directory-relative filesystem traversal for Disk Atlas.
 #![forbid(unsafe_code)]
 
+pub mod mounts;
+
 use cap_fs_ext::DirExt;
 use cap_std::ambient_authority;
 use cap_std::fs::{Dir, Metadata, MetadataExt, ReadDir};

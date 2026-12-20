@@ -1,5 +1,5 @@
 name: Disk Atlas checks
-on:
+'on':
   push:
     branches: [main]
   pull_request:
@@ -27,6 +27,11 @@ jobs:
         run: |
           node --test tests/model.test.mjs
           node scripts/icons.mjs
+      - name: Exercise the browser UI with synthetic data
+        if: runner.os == 'Linux'
+        run: |
+          npm install --no-save --package-lock=false --ignore-scripts --no-audit --no-fund playwright-core@1.66.1
+          CHROMIUM="$(command -v google-chrome)" npm run test:browser
       - name: Test Rust filesystem scanner
         run: cargo test --manifest-path src-tauri/scanner/Cargo.toml
       - name: Build the desktop app

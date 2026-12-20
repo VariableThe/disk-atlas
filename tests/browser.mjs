@@ -409,6 +409,73 @@ try{
   if(await native.evaluate(()=>!/Mac/.test(navigator.platform||navigator.userAgent))){
     assert.equal(await native.getByRole('button',{name:'Scan Home'}).count(),0);
   }
+  // Native storage is simulated outside the page. Reload must not initiate a
+  // scan or persist paths or mount labels in the webview's own storage.
+  const mounts=await browser.newPage({viewport:{width:780,height:760},reducedMotion:'reduce'});
+  const requests=[];
+  const savedFolders=[];
+  let broken=false,denied=false,phase='idle';
+  await mounts.exposeFunction('invokeFixture',async(command,args)=>{
+    requests.push({command,args});
+    switch(command){
+      case 'list_mounts':
+        if(broken)throw new Error('Invalid local mount list');
+        return savedFolders;
+      case 'choose_scan_root':
+        assert.deepEqual(args,{asMount:true});
+        savedFolders.splice(0,savedFolders.length,{id:42,label:'Lab <share>'});
+        phase='ready';return;
+      case 'scan_mount':
+        assert.deepEqual(args,{id:42});
+        phase='error';return;
+      case 'scan_status':
+        if(phase==='error')return {phase,message:'Share changed. Use Add mounted folder to reselect it.'};
+        return {phase,snapshot:sampleSnapshot()};
+      case 'forget_mount':
+        assert.deepEqual(args,{id:42});
+        if(denied)throw new Error('Could not update saved mounts');
+        savedFolders.splice(0);return true;
+      default:throw new Error('Unexpected bookmark IPC: '+command);
+    }
+  });
+  await mounts.addInitScript(()=>{
+    globalThis.__TAURI__={core:{invoke:(name,args)=>globalThis.invokeFixture(name,args)}};
+  });
+  const showMounts=()=>mounts.getByRole('button',{name:'Tailscale mounts'}).click();
+  const pick=mounts.getByRole('button',{name:'Add mounted folder'});
+  const scanShare=mounts.getByRole('button',{name:'Scan Lab <share>'});
+  const forget=mounts.getByRole('button',{name:'Forget Lab <share>'});
+  await mounts.goto(origin);
+  await showMounts();await pick.click();
+  await mounts.getByRole('heading',{name:'Disk map',exact:true}).waitFor();
+  await mounts.reload();
+  requests.length=0;
+  await showMounts();await scanShare.waitFor();
+  assert.deepEqual(requests.map(r=>r.command),['list_mounts']);
+  assert.equal(await mounts.evaluate(()=>JSON.stringify(localStorage).includes('Lab <share>')),false);
+  assert.equal(await mounts.locator('#view-body share').count(),0);
+  await scanShare.click();
+  await mounts.getByText(/Share changed/).waitFor();
+  assert.equal(savedFolders.length,1);
+  await pick.click();
+  await mounts.getByRole('heading',{name:'Disk map',exact:true}).waitFor();
+  await showMounts();await forget.waitFor();
+  assert.equal(await scanShare.count(),1);
+  denied=true;await forget.click();
+  await mounts.getByText('Could not forget mount',{exact:true}).waitFor();
+  assert.equal(await scanShare.count(),1);
+  denied=false;await forget.click();
+  await mounts.getByText('No mounts added',{exact:true}).waitFor();
+  assert.equal(await mounts.locator('#rescan').isVisible(),false);
+  await mounts.reload();await showMounts();
+  await mounts.getByText('No mounts added',{exact:true}).waitFor();
+  assert.equal(savedFolders.length,0);
+  broken=true;await mounts.reload();await showMounts();
+  await mounts.getByRole('alert').filter({hasText:'Invalid local mount list'}).waitFor();
+  assert.equal(await pick.count(),0);
+  assert(await mounts.getByRole('button',{name:'Choose folder'}).isEnabled());
+  await mounts.close();
+
   const mac=await browser.newPage({reducedMotion:'reduce'});
   await mac.addInitScript(payload=>{
     Object.defineProperty(navigator,'platform',{get:()=> 'MacIntel'});

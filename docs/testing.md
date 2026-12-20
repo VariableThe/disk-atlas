@@ -19,4 +19,14 @@ Click Scan this Mac/device once and verify the picker does not open. Linux stays
 
 Change ring depth, use the arrow keys to move across sectors and between levels, drill in and back out, find a directory with the top search field, and stage a file and its parent folder in the review list. Compare the branch swatch, percent and rank between the plot and contents pane. Verify no deletion or move. Turn reduced motion on and confirm the viewport dither holds still in the opening and loaded views.
 
-Mount a share you control via the OS with read-only access. Select it from Tailscale mounts, scan, rescan, unmount, then check that the saved entry refuses a replacement path at the same location. Confirm the app did not configure networking or authenticate to the share. Test on both a Mac and a Linux desktop before calling this workflow verified.
+## Remembered mounts
+
+The scanner tests use private temporary directories to exercise saving, restarting, going offline, directory and mount identity mismatches, explicit reselection, persistent Forget, size and count limits, corrupt files, symlinks, concurrent writers and failed writes. Browser tests mock the native bookmark store, never real mounted devices. Neither test suite connects to a tailnet.
+
+For desktop acceptance on macOS and Linux, use a disposable read-only test share mounted by the OS and a disposable test account:
+
+1. Scan via **Choose folder** and verify no bookmark. Then use **Tailscale mounts → Add mounted folder**, cancel the picker and confirm no change. Select the mounted test folder and finish the scan.
+2. Relaunch with the share still mounted. Its original label remains, with no scan or connection attempt. Click **Scan**, then **Rescan**. Verify that changing or resetting display preferences does not affect the bookmark.
+3. Unmount, leaving an empty local mountpoint. Relaunch, try the bookmark, and verify no local scan. Replace the mount with a different test volume at the same path. Neither the bookmark nor Rescan should silently follow it.
+4. Mount the correct share again. If a rebind is required, verify the mount and reselect it through **Add mounted folder**. The same path updates one entry. After a system reboot expect reconfirmation. Disconnect, choose **Forget**, then restart: no entry, and no share changes.
+5. On the test account, verify that a damaged or unreadable list is not overwritten, ordinary folder scans still work, and an unsuccessful Forget never appears successful. Never publish the local config, real paths or mount identifiers.

@@ -727,35 +727,55 @@ function renderSelection(focus=false){
   if(focus){panel.scrollIntoView({block:'nearest'});panel.querySelector('button:not([disabled])')?.focus({preventScroll:true});}
 }
 
+let mountListError = null;
 async function refreshMounts(){
   if(!native)return;
   try{
     savedMounts=await invoke('list_mounts');
-    if(view==='mounts')render();
+    mountListError=null;
   }catch(error){
-    notice={title:'Mount list unavailable',description:String(error)};snapshotStatus();
+    savedMounts=[];
+    mountListError=String(error);
   }
+  if(view==='mounts')render();
 }
 function renderMounts(body){
-  body.append(el('p','notice','Mount your share in Finder or your Linux file manager first. Pick the mounted folder itself, not its parent. Disk Atlas never scans your tailnet or manages credentials.'));
+  body.append(el('p','notice','Mount the share in Finder or your Linux file manager first. Select its folder, not its parent. Disk Atlas never connects or scans automatically.'));
+  if(mountListError){
+    const alert=empty('Mount list unavailable',mountListError);
+    alert.setAttribute('role','alert');body.append(alert);
+    return;
+  }
   const actions=el('div','filter-line');
   const add=btn('Add mounted folder',()=>start('choose_scan_root',{asMount:true}),'primary');
   add.disabled=!native||busy;
-  actions.append(add,el('span','',native?'Saved until the app exits.':'Available in the desktop app.'));
+  actions.append(add,el('span','',native?'Folder paths stay on this device until you choose Forget.':'Available in the desktop app.'));
   body.append(actions);
   if(!savedMounts.length){
-    body.append(empty('No mounts added','A saved mount can be rescanned without choosing its folder again during this session.'));
+    body.append(empty('No mounts added','Save a mounted folder here to scan it again after reopening Disk Atlas.'));
+    return;
   }
   for(const mount of savedMounts){
     const row=el('div','filter-line');
     const scan=btn('Scan '+mount.label,()=>start('scan_mount',{id:mount.id}));
+    scan.style.maxWidth='100%';scan.style.overflow='hidden';scan.style.textOverflow='ellipsis';
+    scan.title=mount.label;
     const remove=btn('Forget',async()=>{
-      try{await invoke('forget_mount',{id:mount.id});canRescan=false;await refreshMounts();}
-      catch(error){notice={title:'Could not forget mount',description:String(error)};snapshotStatus();}
+      remove.disabled=true;
+      try{
+        const cleared=await invoke('forget_mount',{id:mount.id});
+        if(cleared)canRescan=false;
+        notice=null;snapshotStatus();await refreshMounts();
+      }catch(error){
+        remove.disabled=false;
+        notice={title:'Could not forget mount',description:String(error)};snapshotStatus();
+      }
     });
+    remove.setAttribute('aria-label','Forget '+mount.label);
     scan.disabled=busy;remove.disabled=busy;
     row.append(scan,remove);body.append(row);
   }
+  body.append(el('p','notice','Remounted a share? Use Add mounted folder to confirm the same folder again. Forget only removes the bookmark.'));
 }
 
 async function start(command, args={}){

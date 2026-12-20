@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.5
+
+- Remember Tailscale-mounted folders across app restarts. Recheck the mounted directory before scanning and let Forget remove its local bookmark even while offline.
+
 ## 0.4.4
 
 - Add a live custom accent editor with a hue wheel, HSV, RGB and hex values, plus the system color picker and an eyedropper where supported.

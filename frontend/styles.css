@@ -133,6 +133,15 @@ main{min-width:0;padding:9px clamp(17px,2.2vw,38px) 0 12px}
 .orbit-arc-name{font-family:var(--text);font-weight:530;letter-spacing:.008em;text-anchor:middle;pointer-events:none}
 .orbit-outline{fill:none;stroke:#6f85ab;stroke-width:.64;opacity:.39}
 .orbit-dashed{stroke-dasharray:1 4;opacity:.22}
+body:not([data-still]) .orbit-frame[data-depth-change] .orbit-svg{animation:orbit-resolve 230ms cubic-bezier(.2,.7,.25,1) both}
+body:not([data-still]) .orbit-frame[data-depth-change] .orbit-dashed{transform-box:fill-box;transform-origin:center;animation-duration:310ms;animation-timing-function:cubic-bezier(.16,.78,.24,1);animation-fill-mode:both}
+body:not([data-still]) .orbit-frame[data-depth-change=down] .orbit-dashed{animation-name:orbit-guide-in}
+body:not([data-still]) .orbit-frame[data-depth-change=up] .orbit-dashed{animation-name:orbit-guide-out}
+/* Keep interactive sectors stationary. Only the decorative guide contracts
+   or expands, so visual movement never changes pointer and focus geometry. */
+@keyframes orbit-resolve{from{opacity:.74}to{opacity:1}}
+@keyframes orbit-guide-in{from{opacity:.73;transform:scale(1.04)}to{opacity:.22;transform:scale(1)}}
+@keyframes orbit-guide-out{from{opacity:.57;transform:scale(.96)}to{opacity:.22;transform:scale(1)}}
 .orbit-tick{stroke:#6e83ae;stroke-width:.58;opacity:.60}
 .orbit-tick.major{stroke:#9bb1dc;stroke-width:.78;opacity:.80}
 .orbit-scale{fill:#b4c4e1;stroke:var(--void);stroke-width:1.65;paint-order:stroke;text-anchor:middle;font:9px var(--mono)}

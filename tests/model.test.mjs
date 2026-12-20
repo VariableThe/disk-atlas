@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { orbitDemo, orbitLayout, orbitScene, sectorPath, PLATE } from '../frontend/orbit.mjs';
-import { waveGrid, quietWaveMask, wavePixels } from '../frontend/wave.mjs';
+import { waveGrid, quietWaveMask, wavePixels, rasterizeWave, WAVE_SUBPIXELS } from '../frontend/wave.mjs';
 import {
   bytes, KiB, MiB, GiB, day, createIndex, filePath, branch, stageReview,
   summaryOf, largest, searchFiles, possibleCopies, ageBand, ageGroups, chartItems, squarify, sampleSnapshot,
@@ -115,27 +115,55 @@ test('orbital preview preserves angles and contains five real hierarchy levels',
   assert.equal(Math.max(...orbitLayout(index,0,'logical',2).sectors.map(s=>s.depth)),1);
 });
 
-test('whole-window dither keeps a coarse cobalt field across quadrants and bounds oversized displays', () => {
+test('whole-window dither has more fine, quiet cobalt cells and still bounds oversized displays', () => {
   const grid=waveGrid(1440,990);
-  assert.deepEqual(grid,{w:240,h:165,cell:6,width:1440,height:990});
+  assert.deepEqual(grid,{w:288,h:198,cell:5,width:1440,height:990});
   for(const [width,height] of [[0,0],[780,590],[7680,4320],[11309,641],[1,400000]]){
     const {w,h,cell}=waveGrid(width,height);
-    assert(w>0&&h>0&&w*h<=60_000&&cell>=6);
+    assert(w>0&&h>0&&w*h<=60_000&&cell>=5);
   }
-  const rgba=wavePixels(grid);
-  assert.equal(rgba.length,grid.w*grid.h*4);
-  const quadrant=[0,0,0,0];
+  const area=grid.w*grid.h,marks=new Uint8Array(area);
+  const colors=new Uint8ClampedArray(area*4);
+  const rgba=wavePixels(grid,undefined,null,colors,marks);
+  assert.equal(rgba.length,area*4);
+  const quadrant=[0,0,0,0],tones=new Set();
+  let occupied=0,sum=0,peak=0,round=0;
   for(let y=0;y<grid.h;y++)for(let x=0;x<grid.w;x++){
-    const i=(y*grid.w+x)*4;
-    if(rgba[i+3]>40){
-      assert.equal(rgba[i+2],251);
-      quadrant[Number(x>=grid.w/2)+2*Number(y>=grid.h/2)]++;
+    const i=(y*grid.w+x)*4,alpha=rgba[i+3];
+    if(alpha>0){
+      assert(rgba[i]<rgba[i+1]&&rgba[i+1]<rgba[i+2]);
+      tones.add(rgba.slice(i,i+3).join(','));
+      if(marks[i/4])round++;
+      occupied++;sum+=alpha;peak=Math.max(peak,alpha);
     }
+    if(alpha>40)quadrant[Number(x>=grid.w/2)+2*Number(y>=grid.h/2)]++;
   }
-  assert(quadrant.every(count=>count>grid.w*grid.h*.025));
+  assert(quadrant.every(count=>count>area*.025));
+  assert(tones.size>=6&&tones.has('37,97,251'));
+  assert(round/occupied>=.08&&round/occupied<=.24,'rounded echoes should remain an accent');
+  assert(marks.subarray(0,grid.w*Math.floor(grid.h*.20)).every(d=>d===0),'the northern crest stays square');
+  // 0.4.0 filled 39% of this same view, with a peak alpha of 198
+  // and a mean alpha of 132 per occupied cell.
+  assert(occupied/area>=.46&&occupied/area<=.52);
+  assert(peak>=130&&peak<=150);
+  assert(sum/occupied<103&&sum/area<49);
   const reuse=new Uint8ClampedArray(rgba.length);
   assert.equal(wavePixels(grid,1.05,null,reuse),reuse);
   assert.notDeepEqual(reuse,rgba);
+});
+
+test('halftone marks rasterize as soft circles without blurring the square dither', () => {
+  const sub=WAVE_SUBPIXELS,grid={w:2,h:1};
+  assert.equal(sub,4);
+  const rgba=Uint8ClampedArray.of(37,97,251,149,74,123,225,110);
+  const out=new Uint8ClampedArray(grid.w*grid.h*4*sub*sub);
+  assert.equal(rasterizeWave(grid,rgba,Uint8Array.of(0,3),out),out);
+  const alpha=(x,y)=>out[(y*grid.w*sub+x)*4+3];
+  for(let y=0;y<sub;y++)for(let x=0;x<sub;x++)assert.equal(alpha(x,y),149);
+  assert.equal(alpha(sub+1,1),110);
+  assert(alpha(sub,0)<alpha(sub+1,0)&&alpha(sub+1,0)<alpha(sub+1,1));
+  const max=waveGrid(7680,4320);
+  assert(max.w*max.h*sub*sub<=960_000);
 });
 
 test('dither remains visible outside controls and fades smoothly behind overlapping data', () => {
@@ -145,7 +173,7 @@ test('dither remains visible outside controls and fades smoothly behind overlapp
     {left:180,top:390,right:300,bottom:620,quiet:.24,falloff:60,ellipse:true},
   ];
   const quiet=quietWaveMask(grid,zones);
-  const by=(x,y)=>Math.floor(y/6)*grid.w+Math.floor(x/6);
+  const by=(x,y)=>Math.floor(y/grid.height*grid.h)*grid.w+Math.floor(x/grid.width*grid.w);
   assert(quiet[by(200,520)]>.17&&quiet[by(200,520)]<.19);
   assert(quiet[by(400,520)]>quiet[by(200,520)]&&quiet[by(400,520)]<1);
   assert.equal(quiet[by(500,520)],1);

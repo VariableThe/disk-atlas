@@ -1,6 +1,29 @@
 // Original ordered-dither field for the whole window. No assets or network requests.
 const BAYER=[0,8,2,10,12,4,14,6,3,11,1,9,15,7,13,5];
-const CELL=6, MAX_CELLS=60_000, FRAME_MS=1000/22;
+const CELL=5, MAX_CELLS=60_000, FRAME_MS=1000/22;
+const DRIFT_PER_MS=2*Math.PI/28_000;
+export const WAVE_SUBPIXELS=4;
+
+// Twilight and royal blue keep the quiet field close to black. The brightest
+// square crest keeps the brand cobalt; halftone echoes shift slightly cooler.
+const SQUARE_BLUE=[[18,36,85],[25,56,139],[34,76,190],[37,97,251]];
+const ECHO_BLUE=[[23,42,92],[33,64,147],[48,90,198],[74,123,225]];
+const ALPHA_SHIFT=new Uint8Array(new Uint32Array([1]).buffer)[0]===1?24:0;
+const RGB_BITS=~(255<<ALPHA_SHIFT);
+const DOT_COVERAGE=[.31,.395,.468].map(radius=>{
+  const samples=4,sub=WAVE_SUBPIXELS;
+  return Uint8Array.from({length:sub*sub},(_,i)=>{
+    const x=i%sub,y=Math.floor(i/sub);
+    let inside=0;
+    // Supersample only this small stencil, once. Each animation frame can then
+    // stamp real rounded dots and perfect squares into the same canvas.
+    for(let dy=0;dy<samples;dy++)for(let dx=0;dx<samples;dx++){
+      const px=(x+(dx+.5)/samples)/sub-.5,py=(y+(dy+.5)/samples)/sub-.5;
+      inside+=Number(px*px+py*py<=radius*radius);
+    }
+    return inside;
+  });
+});
 const clamp=(x, min=0, max=1)=>Math.max(min,Math.min(max,x));
 function smooth(x){ x=clamp(x); return x*x*(3-2*x); }
 
@@ -39,9 +62,10 @@ export function quietWaveMask(grid,regions){
   return gain;
 }
 
-export function wavePixels(grid,phase=.85,quiet=null,out=new Uint8ClampedArray(grid.w*grid.h*4)){
+export function wavePixels(grid,phase=.85,quiet=null,out=new Uint8ClampedArray(grid.w*grid.h*4),marks=null){
   const {w,h}=grid;
   out.fill(0);
+  marks?.fill(0);
   for(let x=0;x<w;x++){
     const u=(x+.5)/w;
     const lead=.73-.43*u+Math.sin(u*8+.45-phase)*.14+Math.sin(u*18+.4+phase*.53)*.043;
@@ -52,21 +76,61 @@ export function wavePixels(grid,phase=.85,quiet=null,out=new Uint8ClampedArray(g
     const high=.118+Math.sin(u*8.3+1.7-phase*.4)*.060+Math.sin(u*17-phase*.31)*.017;
     const crest=.79+.055*Math.sin(u*8.3+1.7+phase*.22);
     const wake=.86+Math.sin(u*10+phase*.8)*.078;
+    const echoBias=.46+.54*smooth((u-.17)/.66);
     for(let y=0;y<h;y++){
       const v=(y+.5)/h;
-      const energy=Math.max(
-        .106,
-        .965*smooth(1-Math.abs(v-lead)/.218),
-        .71*smooth(1-Math.abs(v-fork)/.164),
-        .65*smooth(1-Math.abs(v-curl)/.143),
-        crest*smooth(1-Math.abs(v-high)/.101),
-        .48*smooth(1-Math.abs(v-wake)/.116),
-      );
+      const primary=.965*smooth(1-Math.abs(v-lead)/.218);
+      const forkInk=.71*smooth(1-Math.abs(v-fork)/.164);
+      const curlInk=.65*smooth(1-Math.abs(v-curl)/.143);
+      const north=crest*smooth(1-Math.abs(v-high)/.101);
+      const wakeInk=.48*smooth(1-Math.abs(v-wake)/.116);
+      const energy=Math.max(.106,primary,forkInk,curlInk,north,wakeInk);
       const threshold=(BAYER[(x&3)+(y&3)*4]+.5)/16;
-      if(energy*.86<threshold)continue;
-      const light=smooth((energy-.48)/.52),cell=y*w+x,rgba=cell*4;
-      out[rgba]=37+12*light;out[rgba+1]=97+25*light;out[rgba+2]=251;
-      out[rgba+3]=(10+195*energy)*(quiet?.[cell]??1);
+      // Set the number of printed dots separately from the ink's strength.
+      // The density ceiling keeps dark gaps even at the strongest crest.
+      const density=Math.min(.81,.095+.85*energy);
+      if(density<threshold)continue;
+      // Round the quieter wake and side waves, not the main or upper ridges.
+      // Blend the two dot screens along those contours instead of scattering
+      // randomly across text and data.
+      const tail=Math.max(forkInk,wakeInk,.79*curlInk);
+      const center=Math.max(primary,north);
+      const dotMix=.83*echoBias*smooth((tail-center+.035)/.35)*smooth((v-.22)/.14);
+      const dotGate=(BAYER[((x+1)&3)+((y+2)&3)*4]+.5)/16;
+      const round=dotMix>dotGate;
+      const toneGate=(BAYER[((x+2)&3)+((y+1)&3)*4]+.5)/16;
+      const tone=Math.min(3,Math.floor(3*clamp((energy-.12)/.64)+toneGate));
+      const [red,green,blue]=(round?ECHO_BLUE:SQUARE_BLUE)[tone];
+      const cell=y*w+x,rgba=cell*4,e2=energy*energy;
+      const ink=6+163*energy-17*e2*e2*energy;
+      if(round&&marks)marks[cell]=energy<.42?1:energy<.64?2:3;
+      out[rgba]=red;out[rgba+1]=green;out[rgba+2]=blue;
+      out[rgba+3]=ink*(quiet?.[cell]??1);
+    }
+  }
+  return out;
+}
+
+// Fill at 4 subpixels per axis, independent of the device pixel ratio,
+// so the one visible canvas never exceeds 60,000 * 16 pixels.
+export function rasterizeWave(grid,rgba,marks,out){
+  const sub=WAVE_SUBPIXELS,{w,h}=grid,stride=w*sub;
+  const dst=new Uint32Array(out.buffer,out.byteOffset,out.length/4);
+  const colors=new Uint32Array(rgba.buffer,rgba.byteOffset,rgba.length/4);
+  dst.fill(0);
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+    const cell=y*w+x,alpha=rgba[cell*4+3];
+    if(!alpha)continue;
+    let p=y*sub*stride+x*sub;
+    const word=colors[cell],kind=marks[cell];
+    if(!kind){
+      for(let iy=0;iy<sub;iy++,p+=stride)dst[p]=dst[p+1]=dst[p+2]=dst[p+3]=word;
+    }else{
+      const rgb=word&RGB_BITS,stencil=DOT_COVERAGE[kind-1];
+      for(let iy=0;iy<sub;iy++,p+=stride)for(let ix=0;ix<sub;ix++){
+        const coverage=stencil[iy*sub+ix];
+        if(coverage)dst[p+ix]=rgb|(((alpha*coverage+8)>>4)<<ALPHA_SHIFT);
+      }
     }
   }
   return out;
@@ -75,7 +139,7 @@ export function wavePixels(grid,phase=.85,quiet=null,out=new Uint8ClampedArray(g
 export function atlasWave(canvas,measureZones){
   const ctx=canvas.getContext('2d');
   if(!ctx)return {setMotion(){},layout(){}};
-  let enabled=false,dirty=true,grid=null,gain=null,frame=0,last=0,phase=.85,image=null;
+  let enabled=false,dirty=true,grid=null,gain=null,frame=0,last=0,phase=.85,image=null,colors=null,marks=null;
   function layout(){
     dirty=true;
     if(frame===0&&!document.hidden)frame=requestAnimationFrame(draw);
@@ -87,17 +151,21 @@ export function atlasWave(canvas,measureZones){
     if(relayout){
       const {width,height}=canvas.getBoundingClientRect();
       grid=waveGrid(width,height);
-      if(!image||canvas.width!==grid.w||canvas.height!==grid.h){
-        canvas.width=grid.w;canvas.height=grid.h;
-        image=ctx.createImageData(grid.w,grid.h);
+      const wide=grid.w*WAVE_SUBPIXELS,tall=grid.h*WAVE_SUBPIXELS;
+      if(!image||canvas.width!==wide||canvas.height!==tall){
+        canvas.width=wide;canvas.height=tall;
+        image=ctx.createImageData(wide,tall);
+        colors=new Uint8ClampedArray(grid.w*grid.h*4);
+        marks=new Uint8Array(grid.w*grid.h);
       }
       gain=quietWaveMask(grid,measureZones());
       dirty=false;
     }
     const animate=enabled&&(!last||timestamp-last>=FRAME_MS);
     if(relayout||animate){
-      if(animate){phase+=last?Math.min(.055,(timestamp-last)/2150):0;last=timestamp;}
-      wavePixels(grid,phase,gain,image.data);
+      if(animate){phase+=last?Math.min(.028,(timestamp-last)*DRIFT_PER_MS):0;last=timestamp;}
+      wavePixels(grid,phase,gain,colors,marks);
+      rasterizeWave(grid,colors,marks,image.data);
       ctx.putImageData(image,0,0);
     }
     if(enabled)frame=requestAnimationFrame(draw);

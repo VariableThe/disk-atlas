@@ -149,6 +149,7 @@ try{
   const crumbs=page.getByRole('navigation',{name:'Folder path'});
   const projects=crumbs.getByRole('button',{name:'Projects',exact:true});
   assert.equal(await projects.getAttribute('aria-current'),'location');
+  assert.equal(await page.locator('.orbit-svg').evaluate(svg=>getComputedStyle(svg).animationName),'none');
   const nested=page.locator('.orbit-svg').getByRole('button',{name:/^Composites,/}).first();
   await clickPaintedShape(page,nested,'.orbit-shape');
   assert.equal(await crumbs.getByRole('button',{name:'Composites',exact:true}).getAttribute('aria-current'),'location');
@@ -187,6 +188,29 @@ try{
   assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
   assert.deepEqual(errors,[]);
   assert.deepEqual(external,[]);
+
+  const animated=await browser.newPage({viewport:{width:1440,height:990},reducedMotion:'no-preference'});
+  await animated.goto(origin+'/?demo=1');
+  const scope=animated.getByRole('navigation',{name:'Folder path'});
+  const entered=animated.locator('.orbit-svg').getByRole('button',{name:/^Projects,/}).first();
+  await entered.focus();
+  await animated.keyboard.press('Enter');
+  await scope.getByRole('button',{name:'Projects',exact:true}).waitFor();
+  assert.equal(await animated.locator('.orbit-frame').getAttribute('data-depth-change'),'down');
+  assert.equal(await animated.locator('.orbit-svg').evaluate(svg=>getComputedStyle(svg).animationName),'orbit-resolve');
+  assert.equal(await animated.locator('.orbit-dashed').evaluate(guide=>getComputedStyle(guide).animationName),'orbit-guide-in');
+  assert(await animated.evaluate(()=>document.activeElement.getAttribute('aria-current')==='location'));
+  await clickPaintedShape(animated,animated.getByRole('button',{name:'Go up one folder'}),'.orbit-disc');
+  assert.equal(await animated.locator('.orbit-frame').getAttribute('data-depth-change'),'up');
+  assert.equal(await animated.locator('.orbit-dashed').evaluate(guide=>getComputedStyle(guide).animationName),'orbit-guide-out');
+  await animated.getByRole('button',{name:'Motion on'}).click();
+  await entered.focus();
+  await animated.keyboard.press('Enter');
+  await scope.getByRole('button',{name:'Projects',exact:true}).waitFor();
+  assert.equal(await animated.locator('.orbit-svg').evaluate(svg=>getComputedStyle(svg).animationName),'none');
+  await animated.getByRole('button',{name:'Motion off'}).click();
+  assert.equal(await animated.locator('.orbit-svg').evaluate(svg=>getComputedStyle(svg).animationName),'none','turning motion back on must not replay a past drill');
+  await animated.close();
 
   // Exercise the actual frontend launch/cancel/mount states with synthetic IPC.
   const native=await browser.newPage();
@@ -248,7 +272,7 @@ try{
   assert(await native.evaluate(()=>calls.some(item=>item.command==='scan_mount'&&item.args.id===7)));
   assert(await native.evaluate(()=>calls.filter(item=>item.command==='choose_scan_root').every(item=>!Object.hasOwn(item.args,'path'))));
   assert((await native.getByText('Demo data',{exact:true}).count())===0);
-  console.log('Chromium passed: shared viewport dither, loaded local variable font, motion toggles, five-level labeled rings, depth and keyboard controls, all views, global folder/file search, inspector, small window, reduced motion, no external requests and mock native scan/cancel/mount.');
+  console.log('Chromium passed: shared viewport dither, loaded local variable font, motion toggles, five-level labeled rings, depth, keyboard and directional transitions, all views, global folder/file search, inspector, small window, reduced motion, no external requests and mock native scan/cancel/mount.');
 } finally {
   await browser?.close();
   await new Promise(resolve=>server.close(resolve));

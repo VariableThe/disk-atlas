@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.1
+
+- Give the slower full-window wave finer, softer twilight-blue and cobalt dither with rounded halftone echoes.
+- Add short, directional guide-ring transitions when opening a folder or moving up. Both animations respect reduced motion.
+
 ## 0.4.0
 
 - Use one continuous matte-black workspace and a full-window cobalt dither field.

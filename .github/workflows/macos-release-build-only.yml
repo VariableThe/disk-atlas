@@ -1,0 +1,77 @@
+name: Build Disk Atlas macOS release-mode test archive
+'on':
+  push:
+    branches: ['ci/disk-atlas-macos-046-release-build']
+
+permissions:
+  contents: read
+
+env:
+  SOURCE_SHA: '697d90f716a9eb94c0c2d8e952785f5d87daa196'
+  SOURCE_TREE: 'ac57c7abe1f53f1f7636b7c0d04730815856f158'
+  VERSION: '0.4.6'
+
+jobs:
+  package-arm64:
+    if: >-
+      github.repository == 'VariableThe/disk-atlas' &&
+      github.ref == 'refs/heads/ci/disk-atlas-macos-046-release-build' &&
+      github.event.before == '697d90f716a9eb94c0c2d8e952785f5d87daa196' &&
+      github.event.after == github.sha &&
+      github.event.forced == false &&
+      github.run_attempt == '1'
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+          persist-credentials: false
+      - name: Check the exact reviewed build inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$SOURCE_TREE"
+          test "$(git hash-object scripts/package-release-macos.sh)" = '2a4de654564ea698dc74475fc525c2c51c1abc73'
+          test "$(git hash-object src-tauri/Cargo.lock)" = '64f62b339b986d690f985b44c5b3b0d717d8253a'
+          test "$(uname -m)" = arm64
+          [[ "$(sw_vers -productVersion)" =~ ^15([.]|$) ]]
+          node scripts/release-metadata.mjs validate "v$VERSION"
+      - name: Build the optimized Apple Silicon application from locked dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm run icons
+          npm exec --yes --ignore-scripts --package=@tauri-apps/cli@2.13.1 -- \
+            tauri build --bundles app --target aarch64-apple-darwin --ci \
+            --config '{"bundle":{"macOS":{"minimumSystemVersion":"15.0"}}}' -- --locked
+          git diff --exit-code -- src-tauri/Cargo.lock
+      - name: Verify and archive the release-mode ad hoc app
+        shell: bash
+        run: |
+          set -euo pipefail
+          package="$RUNNER_TEMP/disk-atlas-release-mode-test"
+          test ! -e "$package"
+          bash scripts/package-release-macos.sh "$VERSION" "$package" ad-hoc
+          (
+            cd "$package"
+            test "$(wc -l < SHA256SUMS | tr -d ' ')" = 1
+            grep -Eq '^[0-9a-f]{64}  Disk-Atlas-macos-arm64\.zip$' SHA256SUMS
+            shasum -a 256 --check SHA256SUMS
+          )
+          {
+            printf 'Disk Atlas %s release-mode test archive for Apple Silicon, macOS 15 or later.\n\n' "$VERSION"
+            printf 'Ad hoc signed, not notarized. No app launch was tested.\n\n'
+            printf 'Source commit: %s\n\nWorkflow commit: %s\n\nSHA-256: ' "$SOURCE_SHA" "$GITHUB_SHA"
+            cat "$package/SHA256SUMS"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Retain only the verified archive and its checksum
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Disk-Atlas-0.4.6-macos-arm64-release-mode-697d90f716a9
+          path: |
+            ${{ runner.temp }}/disk-atlas-release-mode-test/Disk-Atlas-macos-arm64.zip
+            ${{ runner.temp }}/disk-atlas-release-mode-test/SHA256SUMS
+          retention-days: 3
+          if-no-files-found: error

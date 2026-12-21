@@ -4,6 +4,7 @@ const TEXT_ZONES=[
   ['.brand strong,.global-find span,.global-find kbd,.top-right span,.top-right button,.side-label,#nav .nav-item,.scan-source',.34,31],
   ['#hero-title',.27,52],
   ['#hero-copy,#scope-hint,.hero .actions button,#status-title,#status-description,.status .quiet,.scan-notes-head,.scan-notes-list p,.summary .stat,.summary button',.30,39],
+  ['.android-layout .storage-overview h2,.android-layout .storage-overview dt,.android-layout .storage-overview dd,.android-layout .storage-overview strong,.android-layout .storage-overview p',.31,31],
   ['#view-title,#view-description,.view-controls button,.view-controls .depth-control span,.crumbs,.rollup-note,.scope-focus,.orbit-readout,.selection,footer',.31,33],
   // In dense lists, overlap consecutive line halos so they read as one
   // gradual gradient along each populated column rather than a row of stripes.

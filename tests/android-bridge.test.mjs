@@ -17,11 +17,19 @@ function fixture(reply) {
 test('Android bridge can neither request a path nor route desktop-only commands', async () => {
   const {calls, invoke} = fixture(() => ({result:null}));
   assert.equal(connectAndroidBridge(null), null);
-  for (const unsupported of ['scan_this_device','scan_home','scan_mount','restore_last_scan','list_mounts','constructor']) {
+  for (const unsupported of ['scan_this_device','scan_home','scan_mount','restore_last_scan','list_mounts','scan_shared_storage','request_shared_storage_access','constructor']) {
     await assert.rejects(invoke(unsupported), /Not available/);
   }
   await invoke('choose_scan_root',{path:'/fake',uri:'content://fake'});
   assert.deepEqual(calls,[{id:1,method:'choose_folder'}]);
+});
+
+test('Android capacity read sends only its two permitted fields and preserves decimal bytes', async () => {
+  const result = {scope:'primary_internal',total_bytes:'9223372036854775807',
+    free_bytes:'0',used_bytes:'9223372036854775807'};
+  const {calls,invoke} = fixture(() => ({result}));
+  assert.deepEqual(await invoke('storage_overview',{path:'/fake',example:true}), result);
+  assert.deepEqual(calls,[{id:1,method:'storage_overview'}]);
 });
 
 test('Android bridge assembles bounded pages of logical-only provider results', async () => {

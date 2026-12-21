@@ -8,11 +8,14 @@ import android.content.ContentResolver;
 import android.content.ContentValues;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.graphics.Insets;
 import android.os.Build;
 import android.net.Uri;
 import android.os.SystemClock;
 import android.provider.DocumentsContract;
 import android.provider.MediaStore;
+import android.view.View;
+import android.view.WindowInsets;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.webkit.WebView;
 import android.widget.FrameLayout;
@@ -53,6 +56,41 @@ public final class AtlasPreviewTest {
             assertEquals("The real UI should request Android's SAF folder picker", 1, picker.getHits());
         } finally {
             instrumentation.removeMonitor(picker);
+        }
+    }
+
+    @Test public void webViewportFitsInsideNativeBarsAndGestureArea() throws Exception {
+        Assume.assumeTrue("This inset path requires API 30+", Build.VERSION.SDK_INT >= 30);
+        try (ActivityScenario<MainActivity> app = ActivityScenario.launch(MainActivity.class)) {
+            awaitPage(app, "Shared UI is laid out in the Android shell",
+                "Boolean(document.body.classList.contains('android-layout') && innerWidth > 0)");
+            app.onActivity(activity -> {
+                View decor = activity.getWindow().getDecorView();
+                FrameLayout content = activity.findViewById(android.R.id.content);
+                WebView web = (WebView) content.getChildAt(0);
+                WindowInsets insets = decor.getRootWindowInsets();
+                assertNotNull("Read actual window insets", insets);
+                Insets safe = insets.getInsets(WindowInsets.Type.systemBars() |
+                    WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
+                int bottom = Math.max(safe.bottom,
+                    insets.getInsets(WindowInsets.Type.mandatorySystemGestures()).bottom);
+                assertTrue("This window should expose a real system inset", safe.top > 0 || bottom > 0);
+                assertEquals(safe.left, content.getPaddingLeft());
+                assertEquals(safe.top, content.getPaddingTop());
+                assertEquals(safe.right, content.getPaddingRight());
+                assertEquals(bottom, content.getPaddingBottom());
+                assertEquals("Do not also inset the WebView", 0, web.getPaddingTop());
+                assertEquals("Do not also inset the WebView", 0, web.getPaddingBottom());
+                int[] windowAt = new int[2];
+                int[] webAt = new int[2];
+                decor.getLocationOnScreen(windowAt);
+                web.getLocationOnScreen(webAt);
+                assertEquals("Web content starts below the status bar/cutout", windowAt[1] + safe.top, webAt[1]);
+                assertEquals("Web content ends above nav gestures/buttons",
+                    windowAt[1] + decor.getHeight() - bottom, webAt[1] + web.getHeight());
+                assertEquals(windowAt[0] + safe.left, webAt[0]);
+                assertEquals(windowAt[0] + decor.getWidth() - safe.right, webAt[0] + web.getWidth());
+            });
         }
     }
 

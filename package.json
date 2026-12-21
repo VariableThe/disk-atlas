@@ -9,7 +9,7 @@
   "scripts": {
     "icons": "node scripts/icons.mjs",
     "preview": "node scripts/preview.mjs",
-    "test": "node --test tests/model.test.mjs tests/release.test.mjs tests/android-bridge.test.mjs",
+    "test": "node --test tests/model.test.mjs tests/release.test.mjs tests/android-bridge.test.mjs tests/android-layout.test.mjs tests/android-overview.test.mjs tests/android-shared-preview.test.mjs",
     "test:browser": "node tests/browser.mjs"
   }
 }

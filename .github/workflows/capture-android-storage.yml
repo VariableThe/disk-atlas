@@ -1,0 +1,288 @@
+name: Disk Atlas Android 15 storage preview capture
+'on':
+  push:
+    branches: ['ci/android-storage-3045b64f']
+    paths: ['.github/workflows/capture-android-storage.yml']
+permissions:
+  contents: read
+concurrency:
+  group: disk-atlas-android-storage-3045b64f
+  cancel-in-progress: false
+jobs:
+  capture:
+    if: >-
+      github.repository == 'VariableThe/disk-atlas' &&
+      github.event_name == 'push' &&
+      github.ref == 'refs/heads/ci/android-storage-3045b64f' &&
+      github.event.before == '3045b64f96ab8e97b29a797cd12351ec850987be' &&
+      github.event.after == github.sha &&
+      github.event.created == false &&
+      github.event.deleted == false &&
+      github.event.forced == false &&
+      github.run_attempt == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: android
+    env:
+      ATLAS_PARENT_SHA: '3045b64f96ab8e97b29a797cd12351ec850987be'
+      ATLAS_REVIEWED_PRODUCT_TREE: '99436c51d7b5e2c99c87e316832c4a2c77b63c91'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 2
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Bind the one fast-forward to the reviewed product and test inputs
+        env:
+          ATLAS_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          test "$ATLAS_RUNNER_ENVIRONMENT:$RUNNER_OS:$RUNNER_ARCH" = github-hosted:Linux:X64
+          cd "$GITHUB_WORKSPACE"
+          test "$(git rev-list --parents -n 1 HEAD)" = "$GITHUB_SHA $ATLAS_PARENT_SHA"
+          test -z "$(git status --porcelain)"
+          narrow='android/app/src/androidTest/java/com/variablethe/diskatlas/NarrowNavigationTest.java'
+          shared='android/sharedPreview/src/androidTest/java/com/variablethe/diskatlas/SharedStorageUserFlowTest.java'
+          test "$(git rev-parse "HEAD:$narrow")" = 'e53d8a34edc1a17181a581dc0eeb46b18a2b1018'
+          test "$(git rev-parse "HEAD:$shared")" = 'b50107687a42a90061454867a700589b60952cab'
+          export GIT_INDEX_FILE="$RUNNER_TEMP/atlas-verified-product.index"
+          test ! -e "$GIT_INDEX_FILE"
+          git read-tree HEAD
+          git update-index --force-remove -- '.github/workflows/capture-android-storage.yml' "$narrow" "$shared"
+          test "$(git write-tree)" = "$ATLAS_REVIEWED_PRODUCT_TREE"
+          unset GIT_INDEX_FILE
+          test -z "$(git status --porcelain)"
+      - name: Resolve canonical dependencies, compile and verify both preview APKs
+        run: |
+          set -euo pipefail
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          echo '498495120a03b9a6ab5d155f5de3c8f0d986a449153702fb80fc80e134484f17  gradle/wrapper/gradle-wrapper.jar' | sha256sum --check
+          test -f "$ANDROID_HOME/platforms/android-35/android.jar"
+          export ANDROID_USER_HOME="$RUNNER_TEMP/atlas-android-storage"
+          mkdir "$ANDROID_USER_HOME"
+          printf 'ANDROID_USER_HOME=%s\n' "$ANDROID_USER_HOME" >> "$GITHUB_ENV"
+          log="$RUNNER_TEMP/atlas-gradle-compile.log"
+          if ! ./gradlew --no-daemon --console=plain -PdiskAtlasSharedPreview=true \
+              :app:lintDebug :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest \
+              :sharedPreview:lintSharedAccessDebug :sharedPreview:testSharedAccessDebugUnitTest \
+              :sharedPreview:assembleSharedAccessDebug :sharedPreview:assembleSharedAccessDebugAndroidTest 2>&1 | tee "$log"; then
+            if grep -Eq '(status code 429|HTTP 429|429 Too Many Requests)' "$log"; then
+              echo "::error title=Dependency rate limit::A canonical dependency returned HTTP 429 before native acceptance. No retry, mirrors or artifacts."
+            else
+              echo "::error title=Build or dependency gate::Compilation, lint or unit tests did not finish. Native acceptance was not run."
+            fi
+            exit 1
+          fi
+          regular=app/build/outputs/apk/debug/app-debug.apk
+          mapfile -t beta_files < <(find sharedPreview/build/outputs/apk/sharedAccess/debug -maxdepth 1 -type f -name '*.apk' -print)
+          test "${#beta_files[@]}" = 1
+          beta="${beta_files[0]}"
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          validate() {
+            local apk="$1" appid="$2" min="$3" version="$4" permission="$5" badging actual sign
+            test -f "$apk"
+            badging="$("$tools/aapt" dump badging "$apk")"
+            grep -F "package: name='$appid' versionCode='1' versionName='$version'" <<< "$badging"
+            grep -Fx "sdkVersion:'$min'" <<< "$badging"
+            grep -Fx "targetSdkVersion:'35'" <<< "$badging"
+            grep -Fx 'application-debuggable' <<< "$badging"
+            actual="$("$tools/aapt" dump permissions "$apk" | grep '^uses-permission' || true)"
+            test "$actual" = "$permission"
+            sign="$("$tools/apksigner" verify --verbose "$apk")"
+            grep -Fx 'Verified using v2 scheme (APK Signature Scheme v2): true' <<< "$sign"
+            grep -Fx 'Number of signers: 1' <<< "$sign"
+          }
+          validate "$regular" com.variablethe.diskatlas.androidpreview 26 0.4.5-android-preview ''
+          validate "$beta" com.variablethe.diskatlas.sharedpreview 30 0.4.5-shared-storage-preview \
+              "uses-permission: name='android.permission.MANAGE_EXTERNAL_STORAGE'"
+          sha256sum -- "$regular" "$beta" > "$RUNNER_TEMP/atlas-pre-native.sha256"
+          printf '%s\n' "$beta" > "$RUNNER_TEMP/atlas-beta-apk-path"
+      - name: Run both packaged variants on the single fresh Android 15 emulator
+        env:
+          ATLAS_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
+          test "$ATLAS_RUNNER_ENVIRONMENT:$RUNNER_OS:$RUNNER_ARCH" = github-hosted:Linux:X64
+          test -c /dev/kvm
+          test "$(stat -c '%t:%T:%u' /dev/kvm)" = a:e8:0
+          kvm_identity="$(stat -c '%d:%i:%t:%T:%u' /dev/kvm)"
+          restore_acl=0
+          emulator_pid=
+          kvm_acl="$RUNNER_TEMP/atlas-kvm-before.acl"
+          cleanup() {
+            local failure=$?
+            trap - EXIT
+            if [[ -n "$emulator_pid" ]]; then
+              kill "$emulator_pid" 2>/dev/null || true
+              wait "$emulator_pid" 2>/dev/null || true
+            fi
+            if (( restore_acl )); then
+              if [[ "$(stat -c '%d:%i:%t:%T:%u' /dev/kvm)" != "$kvm_identity" ]]; then
+                echo "::error title=Emulator cleanup::The hosted KVM node changed; will not write to a replacement device."
+                failure=1
+              elif ! sudo -n setfacl --restore="$kvm_acl" ||
+                    ! getfacl -p -n /dev/kvm | cmp -- "$kvm_acl" -; then
+                echo "::error title=Emulator cleanup::The hosted KVM access could not be verified as restored."
+                failure=1
+              fi
+            fi
+            exit "$failure"
+          }
+          trap cleanup EXIT
+          if [[ ! -r /dev/kvm || ! -w /dev/kvm ]]; then
+            uid="$(id -u)"
+            [[ "$uid" =~ ^[1-9][0-9]*$ ]]
+            getfacl -p -n /dev/kvm > "$kvm_acl"
+            restore_acl=1
+            sudo -n setfacl -n -m "u:$uid:rw" /dev/kvm
+            test -r /dev/kvm && test -w /dev/kvm
+          fi
+          if ! sdkmanager --install 'emulator' 'system-images;android-35;google_apis;x86_64'; then
+            echo "::error title=Android SDK dependency::The canonical Android emulator image could not be prepared. No retry or artifacts."
+            exit 1
+          fi
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir "$ANDROID_AVD_HOME"
+          printf 'no\n' | avdmanager create avd -n atlas_storage_once --package 'system-images;android-35;google_apis;x86_64'
+          export ANDROID_SERIAL=emulator-5554
+          "$ANDROID_HOME/emulator/emulator" -avd atlas_storage_once -port 5554 -no-window \
+            -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect >"$RUNNER_TEMP/atlas-storage-emulator.log" 2>&1 &
+          emulator_pid=$!
+          if ! timeout 240 bash -c 'adb wait-for-device; while [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" != "1" ]; do sleep 2; done'; then
+            tail -30 "$RUNNER_TEMP/atlas-storage-emulator.log"
+            echo "::error title=Android boot::The single disposable Android 15 emulator did not boot."
+            exit 1
+          fi
+          test "$(adb devices | awk 'NR>1 && NF { print $1 ":" $2 }')" = emulator-5554:device
+          test "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" = 35
+          adb shell input keyevent 82
+          adb shell wm size 720x1280
+          adb shell wm density 360
+          # The tests create only their own synthetic MediaStore data on this blank emulator.
+          # Grants and revocation are made with clicks in stock Settings and DocumentsUI, never appops.
+          run_native() {
+            local variant="$1" task="$2" suite_arg="$3" log
+            log="$RUNNER_TEMP/atlas-native-$variant.log"
+            if ! ./gradlew --no-daemon --console=plain -PdiskAtlasSharedPreview=true "$task" "$suite_arg" 2>&1 | tee "$log"; then
+              if grep -Eq '(status code 429|HTTP 429|429 Too Many Requests)' "$log"; then
+                echo "::error title=Dependency rate limit::A canonical native-test dependency returned HTTP 429. No retry or artifacts."
+              else
+                echo "::error title=Android acceptance::The $variant native test job did not pass. No APKs will be staged."
+              fi
+              return 1
+            fi
+          }
+          run_native regular :app:connectedDebugAndroidTest \
+            -Pandroid.testInstrumentationRunnerArguments.atlasProviderFixture=true
+          adb logcat -b main -d -v brief -s DiskAtlasSharedCapture:I '*:S' > "$RUNNER_TEMP/atlas-before-shared.log"
+          if grep -Fq 'ATLAS_ANDROID_SHARED_ROOT=' "$RUNNER_TEMP/atlas-before-shared.log"; then
+            echo "::error title=Fresh emulator proof::Unexpected pre-existing shared acceptance marker."
+            exit 1
+          fi
+          run_native beta :sharedPreview:connectedSharedAccessDebugAndroidTest \
+            -Pandroid.testInstrumentationRunnerArguments.atlasSharedDisposable=true
+          adb logcat -b main -d -v brief -s DiskAtlasSharedCapture:I '*:S' > "$RUNNER_TEMP/atlas-shared-marker.log"
+      - name: Gate exact native receipts and stage only proven download(s)
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from collections import Counter
+          import os
+          import re
+          from pathlib import Path
+          from xml.etree import ElementTree as ET
+
+          def check(module, descriptions):
+              expected = Counter(descriptions)
+              observed = Counter()
+              for report in sorted(Path(module, "build", "outputs", "androidTest-results", "connected").rglob("TEST-*.xml")):
+                  for case in ET.parse(report).iter("testcase"):
+                      key = (case.get("classname"), case.get("name"))
+                      if any(tag in {c.tag for c in case} for tag in ("skipped", "failure", "error")):
+                          raise SystemExit(f"Native case did not pass: {key}")
+                      observed[key] += 1
+              if observed != expected:
+                  raise SystemExit(f"Unexpected native acceptance envelope for {module}: {observed}")
+              print(f"{module}: all {sum(observed.values())} native acceptance cases ran and passed")
+
+          package = "com.variablethe.diskatlas."
+          check("app", [
+              (package+"AtlasPreviewTest", "sharedWebViewLaunchesScopedSystemFolderPicker"),
+              (package+"AtlasPreviewTest", "webViewportFitsInsideNativeBarsAndGestureArea"),
+              (package+"AtlasPreviewTest", "systemProviderScansAndRescansOnlySelectedFolder"),
+              (package+"RegularStoragePackagingTest", "regularPreviewRequestsNoPermissionsAndCannotEnableSharedAccess"),
+              (package+"NarrowNavigationTest", "narrowViewportKeepsEveryRegularViewReachable"),
+          ])
+          check("sharedPreview", [
+              (package+"SharedStoragePackagingTest", "sharedSidecarHasItsOwnIdentityAndOnlyTheDeclaredSpecialAccess"),
+              (package+"SharedStoragePackagingTest", "anUnanchoredDirectoryFailsClosedWithoutEnumeration"),
+              (package+"SharedStoragePackagingTest", "androidExternalProviderMapsOnlyAnOwnedSyntheticFixtureOrReportsUnsupported"),
+              (package+"SharedStorageUserFlowTest", "sharedSettingsDeclineGrantPickerRetirementAndRevoke"),
+          ])
+          runner = Path(os.environ["RUNNER_TEMP"])
+          values = re.findall(r"ATLAS_ANDROID_SHARED_ROOT=([^\r\n ]+)", (runner/"atlas-shared-marker.log").read_text())
+          if values not in (["supported"], ["unsupported"]):
+              raise SystemExit("Expected exactly one actual shared-root verdict; synthetic app-directory evidence is insufficient")
+          (runner/"atlas-shared-verdict").write_text(values[0]+"\n")
+          PY
+          sha256sum --check "$RUNNER_TEMP/atlas-pre-native.sha256"
+          read -r verdict < "$RUNNER_TEMP/atlas-shared-verdict"
+          case "$verdict" in supported|unsupported) ;; *) exit 1;; esac
+          out="$RUNNER_TEMP/atlas-verified-android"
+          mkdir "$out"
+          regular=app/build/outputs/apk/debug/app-debug.apk
+          read -r beta < "$RUNNER_TEMP/atlas-beta-apk-path"
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          signer() {
+            local sign sha
+            sign="$("$tools/apksigner" verify --verbose --print-certs "$1")" || return 1
+            grep -Fxq 'Verified using v2 scheme (APK Signature Scheme v2): true' <<< "$sign" || return 1
+            grep -Fxq 'Number of signers: 1' <<< "$sign" || return 1
+            sha="$(awk '/^Signer #1 certificate SHA-256 digest: / { print $NF }' <<< "$sign")"
+            [[ "$sha" =~ ^[[:xdigit:]]{64}$ ]] || return 1
+            printf '%s\n' "$sha"
+          }
+          if [[ "$verdict" = supported ]]; then
+            selected="$beta"
+            name=Disk-Atlas-Android-15-shared-preview-debug.apk
+            appid=com.variablethe.diskatlas.sharedpreview
+            external='android.permission.MANAGE_EXTERNAL_STORAGE'
+          else
+            selected="$regular"
+            name=Disk-Atlas-Android-15-regular-debug.apk
+            appid=com.variablethe.diskatlas.androidpreview
+            external='none'
+            echo "::notice title=Selected-folder APK only::The optional shared-root preview failed closed on Android; it will not be uploaded."
+          fi
+          fingerprint="$(signer "$selected")"
+          install -m 0644 -- "$selected" "$out/$name"
+          cmp -- "$selected" "$out/$name"
+          {
+            printf 'repository=%s\nsource_commit=%s\nreviewed_product_tree=%s\nrun=%s\nattempt=%s\n' \
+              "$GITHUB_REPOSITORY" "$GITHUB_SHA" "$ATLAS_REVIEWED_PRODUCT_TREE" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+            printf '%s\n' 'platform=Android 15 (API 35) x86-64; single newly created emulator; dummy test data'
+            printf '%s\n' 'release=no; platform debug key only' 'regular_native_cases_passed=5' 'shared_native_cases_passed=4'
+            printf 'shared_root_actual_verdict=%s\n' "$verdict"
+            printf 'selected_apk=%s\nselected_application_id=%s\nselected_external_permissions=%s\nselected_signer_sha256=%s\n' \
+              "$name" "$appid" "$external" "$fingerprint"
+          } > "$out/BUILD.txt"
+          (
+            cd "$out"
+            set -- ./*.apk
+            test "$#" = 1
+            test "$1" = "./$name"
+            sha256sum -- "$1" BUILD.txt > SHA256SUMS
+            sha256sum --check SHA256SUMS
+          )
+          cat "$out/BUILD.txt"
+      - name: Make the verified debug downloads available for three days
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Disk-Atlas-Android-15-storage-preview
+          path: ${{ runner.temp }}/atlas-verified-android/
+          retention-days: 3
+          if-no-files-found: error

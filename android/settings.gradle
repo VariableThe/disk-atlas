@@ -7,3 +7,8 @@ dependencyResolutionManagement {
 }
 rootProject.name = 'DiskAtlasAndroid'
 include ':app'
+
+// Never include the app with All files access in a regular Android build.
+if (providers.gradleProperty('diskAtlasSharedPreview').orNull == 'true') {
+    include ':sharedPreview'
+}

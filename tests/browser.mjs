@@ -727,6 +727,9 @@ try{
   assert(await mac.getByRole('button',{name:'Settings',exact:true}).isVisible());
   assert(await mac.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
   assert.equal(await native.locator('[data-tauri-drag-region]').count(),await native.evaluate(()=>/Mac/.test(navigator.platform||navigator.userAgent)?2:0));
+  assert.equal(await mac.locator('body.android-layout').count(),0,'native desktop does not get Android chrome');
+  assert.equal(await mac.locator('#storage-overview').isVisible(),false,'Android readout is hidden on native desktop');
+  assert.equal(await page.locator('#storage-overview').isVisible(),false,'Android readout is hidden in the browser demo');
   const android=await browser.newPage({viewport:{width:860,height:810},reducedMotion:'reduce'});
   await android.addInitScript(()=>{
     const entry=(name,parent,kind,logical,size_unknown=false)=>({
@@ -741,21 +744,43 @@ try{
     const snapshot={root:'Android fixture',scope:'folder',completion:'partial',generated:1,examined:4,
       errors:0,skipped:0,files:3,folders:1,unindexed:0,unknown_size:1,logical_only:true,warnings:[]};
     let chosen=false;
+    window.androidFixtureCalls=[];
     window.diskAtlasAndroid={
       postMessage(raw){
         const {id,method}=JSON.parse(raw);
+        window.androidFixtureCalls.push(method);
         let result=null;
         if(method==='choose_folder')chosen=true;
         if(method==='scan_status')result=chosen?{phase:'ready',snapshot,count:nodes.length,revision:1}:{phase:'idle'};
         if(method==='scan_page')result={nodes};
+        if(method==='storage_overview')result={scope:'primary_internal',availability:'available',
+          total_bytes:'137438953472',used_bytes:'68719476736',free_bytes:'68719476736',
+          free_includes_reclaimable_cache:true,whole_device_mapped:false,unscanned_bytes:null,shared_access:'unavailable',
+          coverage:chosen
+            ? {scope:'selected_folder',logical_bytes:'16',files:3,folders:1,completion:'partial',limited:false}
+            : {scope:'none',logical_bytes:null,files:0,folders:0,completion:'not_mapped',limited:false},
+        };
         queueMicrotask(()=>this.onmessage({data:JSON.stringify({id,result})}));
       },
     };
   });
   await android.goto(origin);
+  await android.getByRole('region',{name:'Internal storage'}).waitFor();
+  await android.getByText('No folder mapped. Choose a folder to map it.',{exact:true}).waitFor();
+  assert.equal(await android.locator('#overview-total').textContent(),'128 GiB');
+  assert.equal(await android.locator('#overview-free').textContent(),'64 GiB');
+  assert.equal(await android.locator('#overview-usage').evaluate(bar=>bar.style.inlineSize),'50%');
+  assert.deepEqual(await android.evaluate(()=>window.androidFixtureCalls),['storage_overview'],
+    'opening the overview never scans or asks for access');
   await android.getByRole('button',{name:'Choose folder',exact:true}).click();
   await android.getByRole('heading',{name:'Android fixture',exact:true}).waitFor();
   await android.getByText('Partial scan',{exact:true}).waitFor();
+  await android.getByText('Partial folder map · 16 B in reported file sizes · 3 files · 1 folder.',{exact:true}).waitFor();
+  assert.equal(await android.locator('#overview-used').textContent(),'64 GiB','folder sizes cannot become device used space');
+  assert.equal(await android.locator('#overview-usage').evaluate(bar=>bar.style.inlineSize),'50%',
+    'folder coverage does not affect the device bar');
+  assert.equal(await android.evaluate(()=>window.androidFixtureCalls.filter(method=>method==='storage_overview').length),2,
+    'showing the selected map refreshes the overview exactly once');
   assert.match(await android.locator('#summary').innerText(),/16 B/);
   assert.match(await android.locator('#status-description').innerText(),/file sizes were not reported/);
   await android.getByText('Known share',{exact:true}).waitFor();
@@ -773,8 +798,97 @@ try{
   assert.equal(await zero.locator('.row-share').innerText(),'0.0%');
   await zero.focus();
   assert.equal(await android.locator('.orbit-readout span').innerText(),'0 B / 0.0%');
+  const beforeNavigation=await android.evaluate(()=>window.androidFixtureCalls.length);
+  const tabs=[
+    ['atlas','Disk map'],['largest','Largest files'],['copies','Possible copies'],
+    ['age','File age'],['search','Search'],['review','Review list'],
+  ];
+  async function checkAndroidChrome(width,height,textPercent){
+    await android.setViewportSize({width,height});
+    await android.evaluate(percent=>{
+      document.documentElement.style.fontSize=percent+'%';
+      window.scrollTo(0,0);
+    },textPercent);
+    await android.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+    const bounds=await android.evaluate(()=>{
+      const box=q=>document.querySelector(q).getBoundingClientRect().toJSON();
+      const nav=document.getElementById('nav');
+      const items=Array.from(nav.querySelectorAll('button:not([hidden])')).map(button=>({
+        name:button.dataset.view,
+        horizontalClipping:button.scrollWidth>button.clientWidth+1,
+        ...button.getBoundingClientRect().toJSON(),
+      }));
+      return {
+        android:document.body.classList.contains('android-layout'),
+        header:box('.topbar'),brand:box('#titlebar-brand'),find:box('#global-find'),
+        settings:box('#settings-open'),rescan:box('#rescan'),nav:box('#nav'),
+        overview:box('#storage-overview'),overviewFields:[...document.querySelectorAll('.overview-totals>div')].map(el=>({
+          overflow:el.scrollWidth>el.clientWidth+1,...el.getBoundingClientRect().toJSON(),
+        })),wave:box('#wave'),waveEvents:getComputedStyle(document.getElementById('wave')).pointerEvents,
+        actualWidth:document.documentElement.clientWidth,
+        pageOverflow:document.documentElement.scrollWidth>document.documentElement.clientWidth+1,
+        navOverflow:nav.scrollWidth>nav.clientWidth+1,items,
+      };
+    });
+    const viewport=width+'×'+height+' at '+textPercent+'% text';
+    assert(bounds.android,viewport+' must use Android-only layout');
+    assert.equal(Math.round(bounds.header.top),0,viewport+' does not double-pad the already inset WebView');
+    assert(!bounds.pageOverflow&&!bounds.navOverflow,viewport+' page/navigation cannot require horizontal scrolling');
+    assert(bounds.wave.left===0&&bounds.wave.top===0&&bounds.wave.width>=bounds.actualWidth&&
+      bounds.wave.height===height&&bounds.waveEvents==='none',viewport+' keeps the single dither field behind the safe viewport');
+    assert(bounds.brand.right<=bounds.settings.left+1,viewport+' brand/settings must not overlap');
+    assert(bounds.find.top>=Math.max(bounds.brand.bottom,bounds.settings.bottom)-1,viewport+' search has its own row');
+    assert(bounds.nav.top>=bounds.header.bottom-1,viewport+' views are below the header');
+    assert(bounds.overview.width>0&&bounds.overview.left>=-1&&bounds.overview.right<=bounds.actualWidth+1,
+      viewport+' overview stays inside the safe view width');
+    assert(bounds.overviewFields.length===3&&bounds.overviewFields.every(field=>!field.overflow&&
+      field.left>=bounds.overview.left-1&&field.right<=bounds.overview.right+1),viewport+' renders all three totals without clipping');
+    assert.deepEqual(bounds.items.map(tab=>tab.name),tabs.map(([id])=>id));
+    for(const target of [...bounds.items,bounds.find,bounds.settings,bounds.rescan]){
+      assert(target.width>=48&&target.height>=48,viewport+' must keep touch targets at least 48 CSS px');
+      assert(target.left>=-1&&target.right<=bounds.actualWidth+1,viewport+' must keep controls within both edges');
+      assert(!target.horizontalClipping,viewport+' must wrap tab labels instead of clipping them');
+    }
+  }
+  async function clickAllAndroidTabs(){
+    for(const [id,title] of tabs){
+      const tab=android.locator('#nav [data-view="'+id+'"]');
+      await tab.click();
+      await android.getByRole('heading',{name:title,exact:true}).waitFor();
+      assert.equal(await tab.getAttribute('aria-current'),'page');
+      assert.equal(await android.locator('#nav [aria-current="page"]').count(),1);
+    }
+  }
+  await checkAndroidChrome(320,720,100);
+  await android.waitForFunction(waveFrame);
+  await clickAllAndroidTabs();
+  await android.locator('#global-find').click();
+  const androidSearch=android.getByRole('searchbox',{name:'Find an item'});
+  await androidSearch.waitFor();
+  assert(await androidSearch.evaluate(input=>document.activeElement===input),'header search focuses the actual search field');
+  await androidSearch.fill('known.bin');
+  await android.locator('.row').filter({hasText:'known.bin'}).first().waitFor();
+  await android.getByRole('button',{name:'Settings',exact:true}).click();
+  const phoneDialog=android.getByRole('dialog',{name:'Settings'});
+  await phoneDialog.waitFor();
+  const dialogBounds=await phoneDialog.boundingBox();
+  assert(dialogBounds&&dialogBounds.x>=0&&dialogBounds.y>=0&&
+    dialogBounds.x+dialogBounds.width<=320&&dialogBounds.y+dialogBounds.height<=720,
+    'Settings stays in the portrait safe viewport');
+  assert(await phoneDialog.locator('#setting-motion').isVisible(),'phone settings preserve the existing motion preference');
+  await phoneDialog.getByRole('button',{name:'Done',exact:true}).click();
+  await checkAndroidChrome(390,844,175);
+  await checkAndroidChrome(740,360,175);
+  await clickAllAndroidTabs();
+  assert.equal(await android.evaluate(()=>window.androidFixtureCalls.length),beforeNavigation,
+    'all navigation, search and settings actions are frontend-only, with no new bridge requests');
+  if(process.env.SCREENSHOT_DIR){
+    await checkAndroidChrome(390,844,100);
+    await android.locator('#nav [data-view="atlas"]').click();
+    await android.screenshot({path:process.env.SCREENSHOT_DIR+'/disk-atlas-android-synthetic-portrait.png',fullPage:true});
+  }
   await android.close();
-  console.log('Chromium passed Android metadata fixture: unknown bytes and share, no bogus Rings preview, true zero preserved.');
+  console.log('Chromium passed Android metadata and permission-free overview and mobile chrome fixtures: all six tabs, search, settings, portrait, landscape and enlarged text.');
   console.log('Chromium passed: shared viewport dither, loaded local variable font, motion toggles, local settings and custom color, five-level labeled rings, depth, keyboard and directional transitions, all views, global folder/file search, inspector, small window, reduced motion, no external requests and mock native scan/cancel/mount, saved scan relaunch, and Mac Home drill, separate scan and rescan.');
 } finally {
   await browser?.close();

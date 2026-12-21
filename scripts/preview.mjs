@@ -5,6 +5,9 @@ import { fileURLToPath } from 'node:url';
 const files = {
   '/index.html':'text/html; charset=utf-8', '/styles.css':'text/css; charset=utf-8',
   '/android-bridge.mjs':'text/javascript; charset=utf-8',
+  '/android-shell.mjs':'text/javascript; charset=utf-8',
+  '/android-overview.mjs':'text/javascript; charset=utf-8',
+  '/android-shared-access.mjs':'text/javascript; charset=utf-8',
   '/app.mjs':'text/javascript; charset=utf-8', '/model.mjs':'text/javascript; charset=utf-8',
   '/wave.mjs':'text/javascript; charset=utf-8', '/wave-layout.mjs':'text/javascript; charset=utf-8', '/atlas.svg':'image/svg+xml',
   '/orbit.mjs':'text/javascript; charset=utf-8', '/orbit-morph.mjs':'text/javascript; charset=utf-8', '/preferences.mjs':'text/javascript; charset=utf-8',

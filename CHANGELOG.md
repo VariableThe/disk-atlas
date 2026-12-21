@@ -2,7 +2,9 @@
 
 ## Unreleased
 
-- Android folder scanning remains a read-only source preview. No Android APK is part of the macOS release.
+- Fit the Android preview inside system bars and cutouts, and wrap the phone navigation so Search, Review, Settings, and post-scan Rescan remain reachable.
+
+- Show Android-reported internal storage totals separately from the logical sizes of the selected folder, without adding a storage permission. Android folder scanning remains a read-only source preview. No Android APK is part of the macOS release.
 
 ## 0.4.6
 

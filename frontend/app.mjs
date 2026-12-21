@@ -10,6 +10,9 @@ import { DEFAULT_PREFS, MAP_VIEWS, PALETTES, TEXTURES, paletteFor, readPreferenc
 import { contrastInk, hexToRgb } from './color.mjs';
 import { bindAccentPicker } from './accent-picker.mjs';
 import { connectAndroidBridge } from './android-bridge.mjs';
+import { arrangeAndroidShell } from './android-shell.mjs';
+import { attachAndroidOverview } from './android-overview.mjs';
+import { androidRescanCommand, attachAndroidSharedAccess, createAndroidScanAttempts } from './android-shared-access.mjs';
 
 const $ = id => document.getElementById(id);
 const androidInvoke = connectAndroidBridge(window.diskAtlasAndroid);
@@ -17,6 +20,7 @@ const isAndroid = androidInvoke !== null;
 const invoke = androidInvoke ?? window.__TAURI__?.core?.invoke;
 const native = typeof invoke === 'function';
 const isMac = !isAndroid && /Mac/.test(navigator.platform || navigator.userAgent);
+arrangeAndroidShell(document, isAndroid, window.location);
 if(native&&isMac){
   document.body.classList.add('mac-overlay');
   for(const id of ['titlebar-brand','titlebar-drag'])$(id).setAttribute('data-tauri-drag-region','');
@@ -100,6 +104,36 @@ function updateMotion() {
   wave.setMotion(!inactive);
 }
 const wave=atlasWave($('wave'),measureQuietZones);
+const androidScanAttempts=isAndroid?createAndroidScanAttempts():null;
+const androidShared=isAndroid?attachAndroidSharedAccess($('overview-shared-access'),{
+  blocked:()=>scanBlocked()||demo,
+  openSettings:()=>{
+    androidScanAttempts.retireShared();
+    if(clearSharedMap())androidOverview.invalidateCoverage();
+    return invoke('request_shared_storage_access');
+  },
+  scan:()=>start('scan_shared_storage'),
+}):null;
+const hasSharedMap=()=>index?.snapshot.scope==='shared_storage';
+const androidOverview=isAndroid?attachAndroidOverview($('storage-overview'),invoke,()=>wave.layout(),(access,coverage)=>{
+  androidShared?.setAccess(access);
+  if(access?.state!=='ready' || (hasSharedMap() && coverage?.scope!=='shared_storage')){
+    androidScanAttempts.retireShared();clearSharedMap();
+  }
+},hasSharedMap):null;
+if(androidShared){
+  const refreshAccess=()=>{
+    androidInvoke.invalidateSharedAccess();
+    androidShared.setAccess(null);
+    androidOverview.invalidateCoverage();
+    void androidOverview.refresh();
+  };
+  window.addEventListener('atlas-shared-access-updated',refreshAccess);
+  window.addEventListener('atlas-shared-map-retired',()=>{
+    androidScanAttempts.retireShared();clearSharedMap();
+    refreshAccess();
+  });
+}
 reduced.addEventListener?.('change',updateMotion);
 window.addEventListener('resize',()=>currentOrbit?.settle());
 document.addEventListener('visibilitychange',()=>{if(document.hidden)currentOrbit?.settle();});
@@ -237,7 +271,7 @@ function snapshotStatus() {
   const homeCoverage=!mac?'':mac.home_in_scope?' plus your Home':' (Home unavailable)';
   const scope = s.scope==='home'?'Your current macOS Home only':s.scope==='device'
     ? (s.startup_data?'Startup system and Mac Data volume':'Startup root filesystem')+homeCoverage
-    : logicalOnly()?'Selected Android folder':'Selected folder and its filesystem';
+    : logicalOnly()?(s.scope==='shared_storage'?'Primary shared storage, not the whole device':'Selected Android folder'):'Selected folder and its filesystem';
   const coverage=scope+' · '+readableCount(s.examined ?? index.nodes.length)+' checked';
   const notesText=notes?' · '+readableCount(notes)+' skipped or unreadable':'';
   const privacy=mac?' · Protected folders left unopened':'';
@@ -264,6 +298,7 @@ function snapshotStatus() {
 function setData(snapshot,{sample=false,restored=false,pickAgain=false,saved=true}={}) {
   index=createIndex(snapshot);
   demo=sample; previous=restored; needsPicker=pickAgain; scanSaved=saved;
+  androidOverview?.show(!demo);
   canRescan=native&&!sample; folder=0; selected=null; staged=[]; pageSize=100; age='all';
   view='atlas'; chart=defaults.map; metric=preferredMetric(); notice=null;
   render(); snapshotStatus(); updateMotion();
@@ -273,7 +308,15 @@ function removePreviousMap() {
   index=null; selected=null; staged=[]; folder=0; previous=false; needsPicker=false; canRescan=false;
   render(); snapshotStatus(); updateMotion();
 }
+function clearSharedMap() {
+  if(!hasSharedMap())return false;
+  index=null; selected=null; staged=[]; folder=0; previous=false; needsPicker=false; canRescan=false; notice=null;
+  query='';minSize=0;pageSize=100;age='all';
+  render(); snapshotStatus(); updateMotion();
+  return true;
+}
 function refreshTop() {
+  androidShared?.sync();
   const hero=$('hero');
   hero.classList.toggle('has-map',!!index);
   const title=$('hero-title');
@@ -294,7 +337,8 @@ function refreshTop() {
   $('history-clear').disabled=scanBlocked();
   $('rescan').hidden=!canRescan;
   $('rescan').disabled=scanBlocked();
-  $('rescan').textContent=scanScope==='home'?'Rescan Home':scanScope==='device'?'Rescan startup disk':needsPicker?'Rescan folder…':'Rescan folder';
+  $('rescan').textContent=scanScope==='home'?'Rescan Home':scanScope==='device'?'Rescan startup disk':
+    scanScope==='shared_storage'?'Rescan shared storage':needsPicker?'Rescan folder…':'Rescan folder';
   $('review-count').textContent=staged.length;
   $('scan-source').replaceChildren();
   const source=el('div');
@@ -304,6 +348,7 @@ function refreshTop() {
   $('scan-source').append(source);
   $('file-foot').textContent=index?(demo?'Sample scan':previous?'Collected '+scanTime(index.snapshot):(readableCount(index.snapshot.examined ?? index.nodes.length)+' entries examined')):'No scan active';
   if(isAndroid&&!demo) $('scope-hint').textContent=busy?'Reading document metadata only.':
+    scanScope==='shared_storage'?'Shared storage only. Private files and system paths are not included.':
     'Only the folder you select. No whole-device scan; choose again after reopening.';
   else if(busy) $('scope-hint').textContent='Reading filesystem metadata only.';
   else if(index) $('scope-hint').textContent=demo?'Sample data, not your files':scanScope==='device'
@@ -867,21 +912,32 @@ function renderMounts(body){
 
 async function start(command, args={}){
   if(!native||scanBlocked())return;
-  busy=true;notice=null;refreshTop();if(view==='mounts')render();
+  busy=true;notice=null;androidOverview?.invalidateCoverage();
+  const attempt=androidScanAttempts?.begin(command,clearSharedMap);
+  refreshTop();if(view==='mounts')render();
   const isPicker=command==='choose_scan_root';
-  const detail=isPicker?'Select the exact folder you want to scan.':command==='scan_this_device'?'Reading the startup disk. No administrator access is requested.':command==='scan_home'?'Reading your Home only, without opening protected locations.':'Reading the previously selected location.';
+  const sharedAttempt=attempt?.shared;
+  const detail=sharedAttempt?'Confirm to read shared-file metadata. Private app and system files are excluded.':isPicker?'Select the exact folder you want to scan.':command==='scan_this_device'?'Reading the startup disk. No administrator access is requested.':command==='scan_home'?'Reading your Home only, without opening protected locations.':'Reading the previously selected location.';
   setStatus(isPicker?'Opening folder picker':'Starting scan',detail,'busy');
   try{
     await invoke(command,args);
-    await poll();
+    await poll(attempt);
   }catch(error){
     finish();notice={title:'Could not scan',description:String(error)};snapshotStatus();
+    refreshAfterSharedAttempt(attempt);
   }
 }
 function finish(){busy=false;refreshTop();if(view==='mounts')render();}
-async function poll(){
+function refreshAfterSharedAttempt(attempt){
+  if(attempt?.shared||attempt?.retiredShared)void androidOverview.refresh();
+}
+async function poll(attempt){
   const message=await invoke('scan_status');
-  switch(message.phase){
+  switch(attempt?attempt.read(message):message.phase){
+    case 'shared_confirmation':
+      if(!attempt)throw new Error('The scanner returned an unexpected status.');
+      setStatus('Confirm shared storage','No scan starts until you confirm in Android.','busy');
+      break;
     case 'choosing':
       setStatus('Choose a folder','The selected folder is the only place this scan will look.','busy');
       break;
@@ -894,7 +950,13 @@ async function poll(){
     case 'ready':
       setStatus('Building disk map','Preparing the retained folder and file details.','busy');
       await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
-      finish();setData(message.snapshot,{saved:message.saved!==false});await refreshMounts();return;
+      finish();
+      if(attempt && !attempt.current()){
+        snapshotStatus();refreshAfterSharedAttempt(attempt);return;
+      }
+      setData(message.snapshot,{saved:message.saved!==false});
+      if(androidOverview)void androidOverview.refresh();
+      await refreshMounts();return;
     case 'stopped': {
       finish();
       const cancelled=message.completion==='cancelled';
@@ -902,24 +964,36 @@ async function poll(){
         description:(cancelled?'No new results were saved.':'Choose a smaller starting folder for full coverage.')+
           (index&&!demo?' Your previous results are still displayed.':'')};
       snapshotStatus();
+      refreshAfterSharedAttempt(attempt);
       return;
     }
     case 'error':
-      finish();notice={title:'Scan could not finish',description:message.message};snapshotStatus();return;
+      finish();notice={title:'Scan could not finish',description:message.message};snapshotStatus();
+      refreshAfterSharedAttempt(attempt);return;
+    case 'shared_closed':
+      if(!attempt)throw new Error('The scanner returned an unexpected status.');
+      // The confirmation was declined. Do not re-open it or restore retired metadata.
+      finish();snapshotStatus();refreshAfterSharedAttempt(attempt);return;
     case 'idle':
     case 'picker_closed':
-      finish();snapshotStatus();return;
+      finish();snapshotStatus();
+      refreshAfterSharedAttempt(attempt);return;
     default:
       throw new Error('The scanner returned an unexpected status.');
   }
-  setTimeout(()=>poll().catch(error=>{
+  setTimeout(()=>poll(attempt).catch(error=>{
     finish();notice={title:'Scanner stopped responding',description:String(error)};snapshotStatus();
+    refreshAfterSharedAttempt(attempt);
   }),240);
 }
 $('device').addEventListener('click',()=>start('scan_this_device'));
 $('home-scan').addEventListener('click',()=>start('scan_home'));
 $('choose').addEventListener('click',()=>start('choose_scan_root',{asMount:false}));
-$('rescan').addEventListener('click',()=>needsPicker?start('choose_scan_root',{asMount:false}):start('rescan_root'));
+$('rescan').addEventListener('click',()=>{
+  if(!index)return;
+  const command=isAndroid?androidRescanCommand(index.snapshot.scope,needsPicker):needsPicker?'choose_scan_root':'rescan_root';
+  void start(command,command==='choose_scan_root'?{asMount:false}:{});
+});
 $('demo').addEventListener('click',()=>setData(orbitDemo(),{sample:true}));
 $('global-find').addEventListener('click',()=>{selectView('search');$('search-input')?.focus();});
 $('cancel').addEventListener('click',async()=>{
@@ -977,5 +1051,6 @@ if(!native){
   else render();
 }else{
   render();
-  if(!isAndroid)void restorePrevious();
+  if(androidOverview){androidOverview.show(true);void androidOverview.refresh();}
+  else void restorePrevious();
 }

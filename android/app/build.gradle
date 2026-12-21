@@ -17,6 +17,7 @@ android {
         targetCompatibility JavaVersion.VERSION_17
     }
     sourceSets {
+        main.java.srcDir file('src/folderOnly/java')
         main.assets.srcDir file('../../frontend')
     }
 }

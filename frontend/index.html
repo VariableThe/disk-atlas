@@ -16,7 +16,7 @@
     <div class="brand" id="titlebar-brand"><img src="./atlas.svg" aria-hidden="true" alt="" width="28" height="28" draggable="false"><strong>Disk Atlas</strong></div>
     <button id="global-find" type="button" class="global-find" disabled><svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="6.7" cy="6.7" r="4.1" stroke="currentColor" stroke-width="1.3"/><path d="m10 10 3.4 3.4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg><span>Find a file or folder</span><kbd>/</kbd></button>
     <div id="titlebar-drag" class="titlebar-drag" aria-hidden="true"></div>
-    <div class="top-right">
+    <div class="top-right" id="titlebar-controls">
       <span id="mode" class="mode"><i></i> Read-only</span>
       <button id="motion" type="button" class="quiet motion">Motion on</button>
       <button id="settings-open" class="quiet settings-toggle" type="button" aria-haspopup="dialog" aria-controls="settings-dialog" aria-label="Settings">
@@ -57,6 +57,33 @@
           </div>
           <p id="scope-hint" class="scope-hint">Starts at <code>/</code> with your existing permissions.</p>
         </div>
+      </section>
+
+      <section id="storage-overview" class="storage-overview" aria-labelledby="overview-title" hidden>
+        <h2 id="overview-title">Internal storage</h2>
+        <p id="overview-status" role="status">Reading Android’s device totals…</p>
+        <div id="overview-capacity" hidden>
+          <dl class="overview-totals">
+            <div><dt>Total</dt><dd id="overview-total"></dd></div>
+            <div><dt>Used</dt><dd id="overview-used"></dd></div>
+            <div><dt>Free</dt><dd id="overview-free"></dd></div>
+          </dl>
+          <div class="overview-meter" aria-hidden="true"><i id="overview-usage"></i></div>
+        </div>
+        <p id="overview-cache" hidden>Free includes space Android may reclaim from cache.</p>
+        <div class="overview-mapped">
+          <strong id="overview-coverage-title">Folder map</strong>
+          <p id="overview-coverage" aria-live="polite">Folder coverage has not been confirmed.</p>
+        </div>
+        <section id="overview-shared-access" class="overview-mapped" aria-labelledby="overview-shared-title" hidden>
+          <strong id="overview-shared-title">Shared storage preview</strong>
+          <p>Lists shared-file names and sizes only. Private app and system files aren’t included.</p>
+          <div class="overview-shared-actions">
+            <button id="overview-shared-permission" class="quiet" type="button" hidden>Open Android settings</button>
+            <button id="overview-shared-scan" class="quiet" type="button" hidden>Scan shared storage</button>
+          </div>
+          <p id="overview-shared-state" role="status"></p>
+        </section>
       </section>
 
       <div id="status" class="status" role="status" aria-live="polite" hidden>

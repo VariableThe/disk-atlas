@@ -448,11 +448,12 @@ function renderCrumbs(body) {
   }
   body.append(crumbs);
 }
+const shareLabel=pct=>pct>0&&pct<.1?'<0.1%':pct.toFixed(1)+'%';
 function rows(ids, options={}) {
   const pane=el('div','atlas-list');
   const title=el('div','list-head'+(options.legend?' with-share':''));
   title.append(el('span','',options.title??'Name'),el('span','',options.forceLogical?'File size':metric==='logical'?'File size':'On disk'));
-  if(options.legend)title.append(el('span','','Share'));
+  if(options.legend)title.append(el('span','',logicalOnly()?'Known share':'Share'));
   pane.append(title);
   const scroller=el('div',options.compact?'list-body':'list-body long-list');
   for(const id of ids.slice(0,options.limit??pageSize)){
@@ -475,18 +476,23 @@ function rows(ids, options={}) {
       filename.append(swatch,labels);
       select.style.setProperty('--row-color',color);
     }else filename.append(icon,labels);
-    const amount=el('span','size',isSkipped?'—':n.size_unknown?'Unknown':bytes(n[options.forceLogical?'logical':metric]));
-    select.title=path;
+    const sizeUnknown=n.size_unknown===true;
+    const amount=el('span','size',isSkipped?'—':sizeUnknown?'Unknown':bytes(n[options.forceLogical?'logical':metric]));
+    select.title=sizeUnknown?path+' · size not reported':path;
     select.append(filename,amount);
     if(options.legend){
       const value=n[metric], pct=options.total?100*value/options.total:0;
-      const detail=pct>0&&pct<.1?'<0.1%':pct.toFixed(1)+'%';
-      select.append(el('span','row-share',isSkipped?'—':detail));
-      const bar=el('span','share-track');bar.setAttribute('aria-hidden','true');
-      bar.style.width=Math.min(100,pct)+'%';select.append(bar);
-      select.title=n.size_unknown?path+' · size not reported':path+' · '+bytes(value)+' · '+detail+' of this folder';
+      const detail=shareLabel(pct);
+      const share=el('span','row-share',isSkipped||sizeUnknown?'—':detail);
+      if(sizeUnknown)share.setAttribute('aria-label','Share unavailable');
+      select.append(share);
+      if(!sizeUnknown){
+        const bar=el('span','share-track');bar.setAttribute('aria-hidden','true');
+        bar.style.width=Math.min(100,pct)+'%';select.append(bar);
+        select.title=path+' · '+bytes(value)+' · '+detail+(logicalOnly()?' of known sizes in this folder':' of this folder');
+      }
       for(const [name,active] of [['pointerenter',true],['pointerleave',false],['focus',true],['blur',false]]){
-        select.addEventListener(name,()=>options.preview?.(active?{branch:id,name:n.name,value,percentage:pct}:null));
+        select.addEventListener(name,()=>options.preview?.(active?{branch:id,name:n.name,value,percentage:pct,sizeUnknown}:null));
       }
     }
     scroller.append(select);
@@ -627,12 +633,13 @@ function rings(depthChange,origin){
   let morph=null;
   function preview(active){
     if(morph)return;
-    graph.classList.toggle('has-preview',!!active);
+    const numeric=!!active&&!active.sizeUnknown;
+    graph.classList.toggle('has-preview',numeric);
     for(const group of marks.values())
-      group.classList.toggle('lit',!!active&&Number(group.dataset.branch)===active.branch);
+      group.classList.toggle('lit',numeric&&Number(group.dataset.branch)===active.branch);
     for(const row of branchRows())row.classList.toggle('linked',!!active&&Number(row.dataset.id)===active.branch);
     name.textContent=active?.name??'One ring per folder level';
-    size.textContent=active?bytes(active.value)+' / '+(active.percentage<.1?'<0.1':active.percentage.toFixed(1))+'%':
+    size.textContent=active?(active.sizeUnknown?'Size not reported · share unavailable':bytes(active.value)+' / '+shareLabel(active.percentage)):
       folder===0?'Select a segment to explore':'Select the center to go up';
     wave.layout();
   }

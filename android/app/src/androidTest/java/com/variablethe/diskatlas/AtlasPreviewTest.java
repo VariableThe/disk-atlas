@@ -4,18 +4,24 @@ import static org.junit.Assert.*;
 import android.app.Activity;
 import android.app.Instrumentation;
 import android.app.UiAutomation;
+import android.content.ContentResolver;
+import android.content.ContentValues;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.os.Build;
-import android.os.ParcelFileDescriptor;
+import android.net.Uri;
 import android.os.SystemClock;
 import android.provider.DocumentsContract;
+import android.provider.MediaStore;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.webkit.WebView;
 import android.widget.FrameLayout;
 import androidx.test.core.app.ActivityScenario;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
+import java.io.IOException;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -54,16 +60,22 @@ public final class AtlasPreviewTest {
     @Test public void systemProviderScansAndRescansOnlySelectedFolder() throws Exception {
         Assume.assumeTrue("Test requires the disposable CI folder fixture",
             "true".equals(InstrumentationRegistry.getArguments().getString("atlasProviderFixture")));
-        assertTrue("SAF fixture is only for an emulator",
-            "ranchu".equals(Build.HARDWARE) || "goldfish".equals(Build.HARDWARE));
+        assertTrue("SAF fixture is only for an Android 35+ emulator", Build.VERSION.SDK_INT >= 35 &&
+            ("ranchu".equals(Build.HARDWARE) || "goldfish".equals(Build.HARDWARE)));
         Instrumentation instrumentation = InstrumentationRegistry.getInstrumentation();
+        ContentResolver resolver = instrumentation.getTargetContext().getContentResolver();
+        String folder = "DiskAtlasFixture-" + Long.toUnsignedString(System.nanoTime(), 36);
+        String subfolder = "Download/" + folder;
+        Uri five = createFixture(resolver, subfolder + "/", "five.txt", "12345");
+        createFixture(resolver, subfolder + "/Nested/", "eleven.txt", "ABCDEFGHIJK");
+        createFixture(resolver, subfolder + "/", "zero.txt", "");
         AtomicInteger launches = new AtomicInteger();
         Instrumentation.ActivityMonitor picker = new Instrumentation.ActivityMonitor() {
             @Override public Instrumentation.ActivityResult onStartActivity(Intent intent) {
                 if (Intent.ACTION_OPEN_DOCUMENT_TREE.equals(intent.getAction())) {
                     // Hint only: the real DocumentsUI chooser and confirmation still grant the URI.
                     intent.putExtra(DocumentsContract.EXTRA_INITIAL_URI, DocumentsContract.buildDocumentUri(
-                        "com.android.externalstorage.documents", "primary:Documents/DiskAtlasFixture"
+                        "com.android.externalstorage.documents", "primary:" + subfolder
                     ));
                     launches.incrementAndGet();
                 }
@@ -78,16 +90,13 @@ public final class AtlasPreviewTest {
             javascript(app, "document.getElementById('choose').click()");
             clickPickerAction(ui, "Use this folder");
             clickPickerAction(ui, "Allow");
-            awaitPage(app, "Real provider fixture totals and selected display name", scanned("16 B"));
+            awaitPage(app, "Real provider fixture totals and selected display name", scanned(folder, "16 B"));
             assertEquals("Exactly one native folder selection", 1, launches.get());
 
-            // Only an exact synthetic file on the ephemeral emulator is changed.
-            try (ParcelFileDescriptor.AutoCloseInputStream done = new ParcelFileDescriptor.AutoCloseInputStream(
-                    ui.executeShellCommand("sh -c 'printf 123456789 > /sdcard/Documents/DiskAtlasFixture/five.txt'"))) {
-                assertEquals(-1, done.read());
-            }
+            // Mutate only the test-owned record in the ephemeral MediaStore.
+            writeFixture(resolver, five, "123456789");
             javascript(app, "document.getElementById('rescan').click()");
-            awaitPage(app, "Rescan reads updated metadata using the same grant", scanned("20 B"));
+            awaitPage(app, "Rescan reads updated metadata using the same grant", scanned(folder, "20 B"));
             assertEquals("Rescan does not reopen the picker", 1, launches.get());
             app.recreate();
             awaitPage(app, "Recreated UI keeps no saved scan", "Boolean(document.getElementById('rescan')?.hidden && " +
@@ -97,8 +106,31 @@ public final class AtlasPreviewTest {
         }
     }
 
-    private static String scanned(String bytes) {
-        return "Boolean(document.querySelector('#scan-source strong')?.textContent === 'DiskAtlasFixture' && " +
+    @android.annotation.TargetApi(29)
+    private static Uri createFixture(ContentResolver resolver, String directory, String name, String contents) throws IOException {
+        ContentValues values = new ContentValues();
+        values.put(MediaStore.MediaColumns.RELATIVE_PATH, directory);
+        values.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
+        values.put(MediaStore.MediaColumns.MIME_TYPE, "text/plain");
+        values.put(MediaStore.MediaColumns.IS_PENDING, 1);
+        Uri uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+        assertNotNull("Create the disposable test-owned download", uri);
+        writeFixture(resolver, uri, contents);
+        values.clear();
+        values.put(MediaStore.MediaColumns.IS_PENDING, 0);
+        assertEquals(1, resolver.update(uri, values, null, null));
+        return uri;
+    }
+
+    private static void writeFixture(ContentResolver resolver, Uri record, String contents) throws IOException {
+        try (OutputStream out = resolver.openOutputStream(record, "wt")) {
+            assertNotNull("Open the test-owned download", out);
+            out.write(contents.getBytes(StandardCharsets.UTF_8));
+        }
+    }
+
+    private static String scanned(String folder, String bytes) {
+        return "Boolean(document.querySelector('#scan-source strong')?.textContent === '" + folder + "' && " +
             "!document.getElementById('rescan')?.disabled && " +
             "document.getElementById('summary')?.textContent.includes('" + bytes + "') && " +
             "document.getElementById('summary')?.textContent.includes('Unavailable') && " +

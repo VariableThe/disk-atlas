@@ -1,0 +1,149 @@
+name: Disk Atlas Android debug preview capture
+'on':
+  push:
+    branches: ['ci/android-preview-3045b64f-recover']
+permissions:
+  contents: read
+concurrency:
+  group: disk-atlas-android-preview-3045b64f96ab
+  cancel-in-progress: false
+jobs:
+  preview:
+    if: >-
+      github.event_name == 'push' &&
+      github.repository == 'VariableThe/disk-atlas' &&
+      github.ref == 'refs/heads/ci/android-preview-3045b64f-recover' &&
+      github.event.before == '3045b64f96ab8e97b29a797cd12351ec850987be' &&
+      github.event.after == github.sha &&
+      github.event.created == false &&
+      github.event.deleted == false &&
+      github.event.forced == false &&
+      github.run_attempt == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: android
+    env:
+      ATLAS_SOURCE_SHA: '3045b64f96ab8e97b29a797cd12351ec850987be'
+      ATLAS_SOURCE_TREE: '6904d4ff97a9b83bb0856e57688b002349e2ba43'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+          ref: ${{ github.sha }}
+      - name: Verify the capture-only change and select exact tested Android inputs
+        env:
+          ATLAS_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          test "$ATLAS_RUNNER_ENVIRONMENT:$RUNNER_OS:$RUNNER_ARCH" = github-hosted:Linux:X64
+          cd "$GITHUB_WORKSPACE"
+          test "$(git rev-list --parents -n 1 HEAD)" = "$GITHUB_SHA $ATLAS_SOURCE_SHA"
+          expected="$(printf 'A\t%s' '.github/workflows/capture-android-preview.yml')"
+          test "$(git diff --no-ext-diff --no-renames --name-status "$ATLAS_SOURCE_SHA" HEAD)" = "$expected"
+          git checkout --detach "$ATLAS_SOURCE_SHA"
+          test "$(git rev-parse HEAD)" = "$ATLAS_SOURCE_SHA"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$ATLAS_SOURCE_TREE"
+          test -z "$(git status --porcelain)"
+      - name: Build, test and inspect the local-only Android APK
+        run: |
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          echo '498495120a03b9a6ab5d155f5de3c8f0d986a449153702fb80fc80e134484f17  gradle/wrapper/gradle-wrapper.jar' | sha256sum --check
+          test -f "$ANDROID_HOME/platforms/android-35/android.jar"
+          mkdir -p "$RUNNER_TEMP/atlas-android"
+          export ANDROID_USER_HOME="$RUNNER_TEMP/atlas-android"
+          echo "ANDROID_USER_HOME=$ANDROID_USER_HOME" >> "$GITHUB_ENV"
+          ./gradlew --no-daemon --console=plain :app:lintDebug :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest
+          apk=app/build/outputs/apk/debug/app-debug.apk
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          "$tools/aapt" dump badging "$apk" | grep -F "package: name='com.variablethe.diskatlas.androidpreview'"
+          permissions=$("$tools/aapt" dump permissions "$apk")
+          printf '%s\n' "$permissions"
+          unexpected=$(printf '%s\n' "$permissions" | grep -E '^uses-permission' |
+            grep -v -Fx "uses-permission: name='com.variablethe.diskatlas.androidpreview.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION'" || true)
+          if [[ -n "$unexpected" ]]; then
+            echo "Unexpected Android permission: $unexpected" >&2
+            exit 1
+          fi
+          "$tools/apksigner" verify --verbose "$apk"
+          sha256sum -- "$apk" > "$RUNNER_TEMP/atlas-android-tested-apk.sha256"
+      - name: Open the packaged local WebView and system-picker flow on Android 35
+        run: |
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
+          sdkmanager --install 'emulator' 'system-images;android-35;google_apis;x86_64'
+          if [ ! -w /dev/kvm ]; then sudo setfacl -m "u:$(id -un):rw" /dev/kvm; fi
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          printf 'no\n' | avdmanager create avd --force -n atlas_test --package 'system-images;android-35;google_apis;x86_64'
+          export ANDROID_SERIAL=emulator-5554
+          emulator_log="$RUNNER_TEMP/atlas-emulator.log"
+          "$ANDROID_HOME/emulator/emulator" -avd atlas_test -port 5554 -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect >"$emulator_log" 2>&1 &
+          emulator_pid=$!
+          trap 'kill "$emulator_pid" 2>/dev/null || true' EXIT
+          if ! timeout 240 bash -c 'adb wait-for-device; while [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" != "1" ]; do sleep 2; done'; then
+            tail -40 "$emulator_log"
+            exit 1
+          fi
+          adb shell input keyevent 82
+          # The opted-in instrumentation owns its MediaStore fixture in this fresh AVD.
+          ./gradlew --no-daemon --console=plain :app:connectedDebugAndroidTest \
+            -Pandroid.testInstrumentationRunnerArguments.atlasProviderFixture=true
+
+      - name: Stage only the tested Android debug package
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from collections import Counter
+          from pathlib import Path
+          from xml.etree import ElementTree as ET
+
+          root = Path("app/build/outputs/androidTest-results/connected")
+          class_name = "com.variablethe.diskatlas.AtlasPreviewTest"
+          expected = Counter({
+              (class_name, "sharedWebViewLaunchesScopedSystemFolderPicker"): 1,
+              (class_name, "systemProviderScansAndRescansOnlySelectedFolder"): 1,
+          })
+          observed = Counter()
+          for report in sorted(root.rglob("TEST-*.xml")):
+              for case in ET.parse(report).iter("testcase"):
+                  key = (case.get("classname"), case.get("name"))
+                  if any(case.find(tag) is not None for tag in ("skipped", "failure", "error")):
+                      raise SystemExit(f"Android acceptance case did not pass: {key}")
+                  observed[key] += 1
+          if observed != expected:
+              raise SystemExit(f"Expected both Android acceptance cases exactly once; got {observed}")
+          PY
+          sha256sum --check "$RUNNER_TEMP/atlas-android-tested-apk.sha256"
+          apk='app/build/outputs/apk/debug/app-debug.apk'
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          "$tools/aapt" dump badging "$apk" | grep -F "package: name='com.variablethe.diskatlas.androidpreview' versionCode='1' versionName='0.4.5-android-preview'"
+          output="$("$tools/apksigner" verify --verbose --print-certs "$apk")"
+          grep -Fx 'Verified using v2 scheme (APK Signature Scheme v2): true' <<< "$output"
+          grep -Fx 'Number of signers: 1' <<< "$output"
+          signer="$(awk '/^Signer #1 certificate SHA-256 digest: / { print $NF }' <<< "$output")"
+          [[ "$signer" =~ ^[[:xdigit:]]{64}$ ]]
+          out="$RUNNER_TEMP/atlas-capture-android"
+          mkdir "$out"
+          name='Disk-Atlas-0.4.5-android-preview-debug-3045b64f96ab.apk'
+          install -m 0644 -- "$apk" "$out/$name"
+          cmp -- "$apk" "$out/$name"
+          {
+            printf 'repository=%s\nsource_commit=%s\nworkflow_commit=%s\nrun=%s\nrun_attempt=%s\n' \
+              "$GITHUB_REPOSITORY" "$(git rev-parse HEAD)" "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+            printf '%s\n' 'platform=Android 15 (API 35) x86_64 emulator tested' 'package=Local-only debug preview, not a release or durable upgrade identity' 'application_id=com.variablethe.diskatlas.androidpreview' 'checks=lint, unit tests, no unexpected permissions, both actual picker/provider acceptance tests'
+            printf 'apk_signer_sha256=%s\n' "$signer"
+          } > "$out/BUILD.txt"
+          (cd "$out"; sha256sum -- "$name" BUILD.txt > SHA256SUMS; sha256sum --check SHA256SUMS)
+      - name: Retain the tested Android debug package
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Disk-Atlas-android-debug-preview-3045b64f96ab
+          path: |
+            ${{ runner.temp }}/atlas-capture-android/Disk-Atlas-0.4.5-android-preview-debug-3045b64f96ab.apk
+            ${{ runner.temp }}/atlas-capture-android/BUILD.txt
+            ${{ runner.temp }}/atlas-capture-android/SHA256SUMS
+          retention-days: 3
+          if-no-files-found: error

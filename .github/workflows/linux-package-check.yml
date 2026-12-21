@@ -23,6 +23,7 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
+          fetch-depth: 3
           persist-credentials: false
       - name: Install Linux build and isolated launch prerequisites
         run: |
@@ -30,6 +31,117 @@ jobs:
           sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev xvfb xauth xdotool
       - name: Verify the package gate against synthetic fixtures
         run: bash tests/linux-package-fixture.sh
+      # Temporary review step: remove it in the reviewed lockfile commit.
+      - name: Resolve the missing app lock for exactly draft PR 15
+        id: lock-review
+        if: >-
+          github.event_name == 'pull_request' &&
+          github.repository == 'VariableThe/disk-atlas' &&
+          github.event.pull_request.number == 15 &&
+          github.event.pull_request.state == 'open' &&
+          github.event.pull_request.draft == true &&
+          github.event.pull_request.head.repo.full_name == github.repository &&
+          github.event.pull_request.head.ref == 'ci/linux-deb-verification' &&
+          github.event.pull_request.base.ref == 'main' &&
+          github.event.pull_request.base.sha == 'bd22941702e4284e3ab21eb13a167dfeb15260f4'
+        timeout-minutes: 8
+        env:
+          REVIEW_HEAD: ${{ github.event.pull_request.head.sha }}
+          EXPECTED_PARENT: f5af87f0d48502b6b2f56117cd8f9b071514042f
+          EXPECTED_BASE: bd22941702e4284e3ab21eb13a167dfeb15260f4
+          RUST_PIN: '1.100.1'
+          CARGO_NET_RETRY: '0'
+          CARGO_HTTP_TIMEOUT: '25'
+        run: |
+          set -euo pipefail
+          if [[ -e src-tauri/Cargo.lock ]]; then
+            git ls-files --error-unmatch src-tauri/Cargo.lock >/dev/null
+            exit 0
+          fi
+          [[ "$REVIEW_HEAD" =~ ^[a-f0-9]{40}$ ]]
+          merge="$(git rev-parse HEAD)"
+          test "$(git rev-list --parents -n 1 "$merge")" = "$merge $EXPECTED_BASE $REVIEW_HEAD"
+          test "$(git rev-list --parents -n 1 "$REVIEW_HEAD")" = "$REVIEW_HEAD $EXPECTED_PARENT"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$(git rev-parse "$REVIEW_HEAD^{tree}")"
+          test "$(git diff --name-status --no-renames "$EXPECTED_PARENT" "$REVIEW_HEAD")" = \
+            $'M\t.github/workflows/linux-package-check.yml'
+          assert_live_refs() {
+            local refs
+            refs="$(git ls-remote --exit-code origin refs/heads/main refs/heads/ci/linux-deb-verification)"
+            grep -Fxq "$EXPECTED_BASE"$'\trefs/heads/main' <<< "$refs"
+            grep -Fxq "$REVIEW_HEAD"$'\trefs/heads/ci/linux-deb-verification' <<< "$refs"
+          }
+          assert_live_refs
+          test -z "$(git status --porcelain)"
+          for cfg in .cargo/config .cargo/config.toml src-tauri/.cargo/config src-tauri/.cargo/config.toml; do
+            test ! -e "$cfg"
+          done
+
+          # Use the exact compiler in the logged prior Ubuntu image; do not install a substitute.
+          rust="$(rustup run stable rustc -vV)"
+          printf '%s\n' "$rust"
+          grep -Fxq "release: $RUST_PIN" <<< "$rust"
+          grep -Fxq 'host: x86_64-unknown-linux-gnu' <<< "$rust"
+          cargo_version="$(rustup run stable cargo --version)"
+          printf '%s\n' "$cargo_version"
+          [[ "$cargo_version" == "cargo $RUST_PIN "* ]]
+          export RUSTUP_TOOLCHAIN=stable
+          export CARGO_HOME="$RUNNER_TEMP/disk-atlas-lock-cargo-home"
+          mkdir -m 700 "$CARGO_HOME"
+
+          cargo generate-lockfile --manifest-path src-tauri/Cargo.toml
+          test -f src-tauri/Cargo.lock
+          expected_sha="$(sha256sum src-tauri/Cargo.lock | cut -d ' ' -f1)"
+          for platform in x86_64-unknown-linux-gnu aarch64-apple-darwin; do
+            cargo metadata --locked --format-version 1 --filter-platform "$platform" \
+              --manifest-path src-tauri/Cargo.toml > "$RUNNER_TEMP/disk-atlas-lock-metadata-$platform.json"
+            jq -e '.resolve != null' "$RUNNER_TEMP/disk-atlas-lock-metadata-$platform.json" >/dev/null
+          done
+          test "$(sha256sum src-tauri/Cargo.lock | cut -d ' ' -f1)" = "$expected_sha"
+          git diff --exit-code
+          git diff --cached --exit-code
+          test "$(git ls-files --others --exclude-standard)" = src-tauri/Cargo.lock
+
+          python3 - <<'PY'
+          import re
+          import tomllib
+          from pathlib import Path
+          app = Path("src-tauri")
+          records = tomllib.loads((app / "Cargo.lock").read_text())["package"]
+          manifests = [tomllib.loads(p.read_text())["package"]
+                       for p in (app / "Cargo.toml", app / "scanner/Cargo.toml")]
+          expected_local = sorted((p["name"], p["version"]) for p in manifests)
+          actual_local = sorted((p["name"], p["version"]) for p in records if "source" not in p)
+          if actual_local != expected_local:
+              raise SystemExit("Unexpected local packages in the generated lock")
+          registry = "registry+https://github.com/rust-lang/crates.io-index"
+          external = [p for p in records if "source" in p]
+          if not external or any(p["source"] != registry or
+                  not re.fullmatch(r"[0-9a-f]{64}", p.get("checksum", "")) for p in external):
+              raise SystemExit("Unexpected registry or missing crate checksums")
+          print(f"{len(external)} checksummed crates.io package records; only the expected local crates.")
+          PY
+
+          assert_live_refs
+          review="$RUNNER_TEMP/disk-atlas-lock-review"
+          mkdir -m 700 "$review"
+          cp -- src-tauri/Cargo.lock "$review/Cargo.lock"
+          (cd "$review"; sha256sum Cargo.lock > SHA256SUMS; sha256sum --check SHA256SUMS)
+          printf 'PR 15 app-lock candidate. Predecessor: %s. Rust/Cargo: %s. SHA-256: %s.\n' \
+            "$EXPECTED_PARENT" "$RUST_PIN" "$expected_sha" >> "$GITHUB_STEP_SUMMARY"
+          printf 'RUSTUP_TOOLCHAIN=stable\nCARGO_HOME=%s\n' "$CARGO_HOME" >> "$GITHUB_ENV"
+          printf 'generated=true\n' >> "$GITHUB_OUTPUT"
+      - name: Retain only Cargo.lock and its checksum for review
+        if: steps.lock-review.outputs.generated == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: disk-atlas-pr15-app-lock-${{ github.event.pull_request.head.sha }}
+          path: |
+            ${{ runner.temp }}/disk-atlas-lock-review/Cargo.lock
+            ${{ runner.temp }}/disk-atlas-lock-review/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 2
+          overwrite: false
       - name: Build one real amd64 Tauri Debian package
         run: |
           set -euo pipefail

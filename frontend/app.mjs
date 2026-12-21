@@ -39,6 +39,8 @@ function chartColor(index){
   return slot===0?palette().accent:paletteFill[slot-1];
 }
 let index = null, demo = false, busy = false, canRescan = false;
+let previous = false, needsPicker = false, scanSaved = true, restoring = native, clearing = false;
+const scanBlocked=()=>busy||restoring||clearing;
 let view = 'atlas', chart = defaults.map, metric = defaults.metric, folder = 0, selected = null;
 let ringLevels=5;
 let staged = [], pageSize = 100, query = '', minSize = 0, age = 'all', savedMounts = [];
@@ -171,6 +173,8 @@ function setUpSettings(){
   $('settings-dialog').addEventListener('close',()=>{
     accentPicker.cancel();flushCustomColor();$('settings-open').focus();
   });
+  $('history-settings').hidden=!native;
+  $('history-clear').addEventListener('click',clearSavedScan);
   syncSettings();applyAppearance();
 }
 setUpSettings();
@@ -192,6 +196,12 @@ function setScanNotes(show,returnFocus=false){
   $('errors-toggle').setAttribute('aria-expanded',String(show));
   if(returnFocus&&!$('errors-toggle').hidden)$('errors-toggle').focus();
   wave.layout();
+}
+function scanTime(snapshot) {
+  const stamp=new Date(snapshot.generated*1000);
+  return Number.isFinite(stamp.getTime())&&snapshot.generated>0
+    ? new Intl.DateTimeFormat(undefined,{dateStyle:'medium',timeStyle:'short'}).format(stamp)
+    : 'time unavailable';
 }
 function snapshotStatus() {
   $('scan-notes-list').replaceChildren();
@@ -218,17 +228,26 @@ function snapshotStatus() {
   };
   const heading=labels[s.completion]||'Scan notes';
   const detail=s.completion==='safety_limit'?' Choose a smaller starting folder for full coverage.':'';
-  setStatus(heading,coverage+notesText+privacy+'.'+rollupText+detail,s.completion!=='complete'||s.errors?'warn':'',{warnings:s.warnings?.length>0});
+  const lead=previous?'Collected '+scanTime(s)+'. Rescan to check what has changed. ':'';
+  const notSaved=!previous&&!scanSaved?' This scan could not be saved for reopening.':'';
+  setStatus(previous?'Previous scan · '+heading:heading,lead+coverage+notesText+privacy+'.'+rollupText+detail+notSaved,
+    previous||s.completion!=='complete'||s.errors||!scanSaved?'warn':'',{warnings:s.warnings?.length>0});
   for(const item of s.warnings??[]){
     $('scan-notes-list').append(el('p','',item.reason+' · '+filePath(index,item.node)));
   }
   if(notes>(s.warnings?.length??0)) $('scan-notes-list').append(el('p','', 'Showing a sample of scan notes.'));
   if(mac)$('scan-notes-list').append(el('p','','Automatic scans leave Desktop, Documents, Downloads, user Library, Trash, iCloud data and protected photo libraries out. Other profiles and extra mounts are left out. Existing macOS permissions still apply to a chosen folder.'));
 }
-function setData(snapshot, isDemo=false) {
+function setData(snapshot,{sample=false,restored=false,pickAgain=false,saved=true}={}) {
   index=createIndex(snapshot);
-  demo=isDemo; folder=0; selected=null; staged=[]; pageSize=100; age='all';
+  demo=sample; previous=restored; needsPicker=pickAgain; scanSaved=saved;
+  canRescan=native&&!sample; folder=0; selected=null; staged=[]; pageSize=100; age='all';
   view='atlas'; chart=defaults.map; metric=defaults.metric; notice=null;
+  render(); snapshotStatus(); updateMotion();
+}
+function removePreviousMap() {
+  if(!previous)return;
+  index=null; selected=null; staged=[]; folder=0; previous=false; needsPicker=false; canRescan=false;
   render(); snapshotStatus(); updateMotion();
 }
 function refreshTop() {
@@ -236,30 +255,31 @@ function refreshTop() {
   hero.classList.toggle('has-map',!!index);
   const title=$('hero-title');
   const scanScope=index?.snapshot.scope;
-  title.textContent=busy?'Scanning storage…':index?(demo?'Demo disk':scanScope==='device'?'Startup disk':scanScope==='home'?'Home':index.nodes[0].name):'Scan your disk.';
+  title.textContent=restoring?'Loading previous scan…':busy?'Scanning storage…':index?(demo?'Demo disk':scanScope==='device'?'Startup disk':scanScope==='home'?'Home':index.nodes[0].name):'Scan your disk.';
   title.title=index?.snapshot.root??'';
   $('global-find').disabled=!index;
   const mode=$('mode');
-  mode.childNodes[1].textContent=demo?' Demo data':native?' Read-only':' Browser preview';
-  $('device').disabled=busy||!native;
+  mode.childNodes[1].textContent=demo?' Demo data':previous?' Previous scan':native?' Read-only':' Browser preview';
+  $('device').disabled=scanBlocked()||!native;
   $('device').title=native?(isMac?'Scan the startup disk and eligible Home folders':'Scan the startup root without a folder picker'):'Install the desktop app to scan this device';
   $('home-scan').hidden=!(native&&isMac);
-  $('home-scan').disabled=busy||!native;
+  $('home-scan').disabled=scanBlocked()||!native;
   $('home-scan').title='Scan only your own Home; protected locations are left out';
-  $('choose').disabled=busy||!native;
+  $('choose').disabled=scanBlocked()||!native;
   $('choose').title=native?(isMac?'Select one specific folder to scan, including a folder skipped automatically':''):'Install the desktop app to scan a real folder';
-  $('demo').disabled=busy;
+  $('demo').disabled=scanBlocked();
+  $('history-clear').disabled=scanBlocked();
   $('rescan').hidden=!canRescan;
-  $('rescan').disabled=busy;
-  $('rescan').textContent=scanScope==='home'?'Rescan Home':scanScope==='device'?'Rescan startup disk':'Rescan folder';
+  $('rescan').disabled=scanBlocked();
+  $('rescan').textContent=scanScope==='home'?'Rescan Home':scanScope==='device'?'Rescan startup disk':needsPicker?'Rescan folder…':'Rescan folder';
   $('review-count').textContent=staged.length;
   $('scan-source').replaceChildren();
   const source=el('div');
-  const name=busy?'Scan in progress':index?index.nodes[0].name:'No scan yet';
+  const name=restoring?'Checking saved scan':busy?'Scan in progress':index?index.nodes[0].name:'No scan yet';
   source.append(el('strong','',name),el('span','',index?index.snapshot.root:native?'Pick a local folder':'Demo available'));
   if(index) source.title=index.snapshot.root;
   $('scan-source').append(source);
-  $('file-foot').textContent=index?(demo?'Sample scan':(readableCount(index.snapshot.examined ?? index.nodes.length)+' entries examined')):'No scan active';
+  $('file-foot').textContent=index?(demo?'Sample scan':previous?'Collected '+scanTime(index.snapshot):(readableCount(index.snapshot.examined ?? index.nodes.length)+' entries examined')):'No scan active';
   if(busy) $('scope-hint').textContent='Reading filesystem metadata only.';
   else if(index) $('scope-hint').textContent=demo?'Sample data, not your files':scanScope==='device'
     ? index.snapshot.mac_privacy?.home_in_scope?'/ + eligible Home folders':index.snapshot.startup_data?'/ and Mac Data':'/ only'
@@ -670,6 +690,10 @@ function renderAge(body){
   body.append(rows(ids,{paths:true}));
 }
 function renderReview(body){
+  if(previous){
+    body.append(empty('Rescan to start a review','Saved sizes and paths may have changed. You can still inspect them in the map.'));
+    return;
+  }
   const total=summaryOf(index,staged);
   body.append(el('p','notice',staged.length+' staged · '+bytes(total.allocated)+' reported on disk · '+bytes(total.logical)+' logical. Not a reclaimable-space estimate.'));
   if(!staged.length){body.append(empty('Nothing staged','Select an item in a map or list and choose Add to review.'));return;}
@@ -701,7 +725,7 @@ function renderSelection(focus=false){
   if(n.kind==='folder'&&view!=='atlas')actions.append(btn('Show in map',()=>{view='atlas';drill(current,true);}));
   if(staged.includes(current)){
     actions.append(btn('Remove from review',()=>{staged=staged.filter(id=>id!==current);render();renderSelection(true);}));
-  }else if(n.kind!=='skipped'){
+  }else if(n.kind!=='skipped'&&!previous){
     const add=btn('Add to review',()=>{
       const next=stageReview(index,staged,current);
       if(next===staged){
@@ -739,7 +763,7 @@ function renderMounts(body){
   }
   const actions=el('div','filter-line');
   const add=btn('Add mounted folder',()=>start('choose_scan_root',{asMount:true}),'primary');
-  add.disabled=!native||busy;
+  add.disabled=!native||scanBlocked();
   actions.append(add,el('span','',native?'Folder paths stay on this device until you choose Forget.':'Available in the desktop app.'));
   body.append(actions);
   if(!savedMounts.length){
@@ -755,22 +779,23 @@ function renderMounts(body){
       remove.disabled=true;
       try{
         const cleared=await invoke('forget_mount',{id:mount.id});
-        if(cleared)canRescan=false;
-        notice=null;snapshotStatus();await refreshMounts();
+        notice=null;
+        if(cleared){canRescan=false;removePreviousMap();}
+        snapshotStatus();await refreshMounts();
       }catch(error){
         remove.disabled=false;
         notice={title:'Could not forget mount',description:String(error)};snapshotStatus();
       }
     });
     remove.setAttribute('aria-label','Forget '+mount.label);
-    scan.disabled=busy;remove.disabled=busy;
+    scan.disabled=scanBlocked();remove.disabled=scanBlocked();
     row.append(scan,remove);body.append(row);
   }
-  body.append(el('p','notice','Remounted a share? Use Add mounted folder to confirm the same folder again. Forget only removes the bookmark.'));
+  body.append(el('p','notice','Remounted a share? Use Add mounted folder to confirm the same folder again. Forget removes its bookmark and saved scan, if any.'));
 }
 
 async function start(command, args={}){
-  if(!native||busy)return;
+  if(!native||scanBlocked())return;
   busy=true;notice=null;refreshTop();if(view==='mounts')render();
   const isPicker=command==='choose_scan_root';
   const detail=isPicker?'Select the exact folder you want to scan.':command==='scan_this_device'?'Reading the startup disk. No administrator access is requested.':command==='scan_home'?'Reading your Home only, without opening protected locations.':'Reading the previously selected location.';
@@ -792,10 +817,22 @@ async function poll(){
     case 'running':
       setStatus(message.cancelling?'Stopping scan…':'Scanning…',readableCount(message.visited)+' entries examined','busy',{cancel:true,cancelling:message.cancelling});
       break;
+    case 'saving':
+      setStatus('Saving the scan','Keeping these results on this device for next time.','busy');
+      break;
     case 'ready':
       setStatus('Building disk map','Preparing the retained folder and file details.','busy');
       await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
-      canRescan=true;finish();setData(message.snapshot);await refreshMounts();return;
+      finish();setData(message.snapshot,{saved:message.saved!==false});await refreshMounts();return;
+    case 'stopped': {
+      finish();
+      const cancelled=message.completion==='cancelled';
+      notice={title:cancelled?'Scan cancelled':'Scan reached a safety limit',
+        description:(cancelled?'No new results were saved.':'Choose a smaller starting folder for full coverage.')+
+          (index&&!demo?' Your previous results are still displayed.':'')};
+      snapshotStatus();
+      return;
+    }
     case 'error':
       finish();notice={title:'Scan could not finish',description:message.message};snapshotStatus();return;
     case 'idle':
@@ -811,8 +848,8 @@ async function poll(){
 $('device').addEventListener('click',()=>start('scan_this_device'));
 $('home-scan').addEventListener('click',()=>start('scan_home'));
 $('choose').addEventListener('click',()=>start('choose_scan_root',{asMount:false}));
-$('rescan').addEventListener('click',()=>start('rescan_root'));
-$('demo').addEventListener('click',()=>setData(orbitDemo(),true));
+$('rescan').addEventListener('click',()=>needsPicker?start('choose_scan_root',{asMount:false}):start('rescan_root'));
+$('demo').addEventListener('click',()=>setData(orbitDemo(),{sample:true}));
 $('global-find').addEventListener('click',()=>{selectView('search');$('search-input')?.focus();});
 $('cancel').addEventListener('click',async()=>{
   if(!native||!busy)return;
@@ -838,10 +875,35 @@ document.addEventListener('keydown',event=>{
   }
   if(event.key==='Escape'&&selected!=null){selected=null;renderSelection();}
 });
+async function clearSavedScan() {
+  if(!native||scanBlocked())return;
+  clearing=true;refreshTop();
+  try{
+    await invoke('clear_saved_scan');
+    removePreviousMap();
+    $('history-note').textContent='Saved scan cleared. Your files were not changed.';
+  }catch{
+    $('history-note').textContent='Could not clear the saved scan. No files were changed.';
+  }finally{
+    clearing=false;refreshTop();
+  }
+}
+async function restorePrevious() {
+  try{
+    const saved=await invoke('restore_last_scan');
+    restoring=false;
+    if(saved){setData(saved.snapshot,{restored:true,pickAgain:saved.requires_picker});return;}
+  }catch{
+    restoring=false;
+    notice={title:'Previous scan unavailable',description:'You can still scan a folder or device.'};
+  }
+  render();snapshotStatus();
+}
 if(!native){
   $('hero-copy').textContent='Explore the maps with a sample disk. Scanning your own files needs the desktop app.';
-  if(new URLSearchParams(location.search).get('demo')==='1')setData(orbitDemo(),true);
+  if(new URLSearchParams(location.search).get('demo')==='1')setData(orbitDemo(),{sample:true});
   else render();
 }else{
   render();
+  void restorePrevious();
 }

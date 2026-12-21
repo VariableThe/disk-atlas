@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Restore the last successful disk map on relaunch without rescanning. The prior result is time-stamped, local, and removable from Settings; cancelled or failed scans leave it intact.
+
 ## 0.4.5
 
 - Remember Tailscale-mounted folders across app restarts. Recheck the mounted directory before scanning and let Forget remove its local bookmark even while offline.

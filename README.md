@@ -5,6 +5,7 @@ A read-only disk explorer for macOS and Linux. Rust scans the filesystem; a loca
 ## What it does
 
 - Scan the startup disk, scan your own Home on macOS, or choose a specific folder or mounted volume. See live progress, cancel, or rescan. The app uses your existing permissions.
+- Reopen the last successful scan without reading the disk or share again. It is dated and marked **Previous scan**. Browse it or run an explicit rescan for today’s sizes.
 - Navigate with treemap, sunburst, icicle, bars and table views. Switch between allocated and logical size.
 - Sort the largest indexed files, search paths, filter by minimum size and see file age. On very large scans, extra entries contribute to totals without having individual rows.
 - Find **possible copies** by matching nonzero logical sizes. It does not hash or read file contents, so a match is not proof that files are identical.
@@ -31,7 +32,7 @@ Mount your authorized share in Finder or your Linux file manager first. In **Tai
 
 Reopening Disk Atlas or viewing the list does not open, connect to or scan a share. Click **Scan** to check and read the selected folder. If the share is offline, its bookmark stays in the list. After rebooting the computer or remounting a volume, check that the right share is mounted and use **Add mounted folder** again if prompted. Confirming the same location updates its existing bookmark. A different path adds a new one. **Forget** works offline and never unmounts a volume or deletes files.
 
-Only the native app stores bookmarks, in the owner-only `mounts/saved.json` under its app config directory. The local folder path includes the name used as its label, and the filesystem and boot-session identifiers help prevent an accidental scan of a replacement. The file is not encrypted; treat it as private. Scan results, credentials and connection settings are not saved. The app never discovers devices, configures networking or gives itself additional access. If the list is invalid, the app leaves it untouched; ordinary scans still work.
+Only the native app stores bookmarks, in the owner-only `mounts/saved.json` under its app config directory. The local folder path includes the name used as its label, and the filesystem and boot-session identifiers help prevent an accidental scan of a replacement. The file is not encrypted; treat it as private. Credentials and connection settings are never saved. The most recent scan of a remembered share may be restored from local history while its bookmark is still saved. Forget also removes that share’s saved map when it is the current history; no share is contacted. The app never discovers devices, configures networking or gives itself additional access. If the list is invalid, the app leaves it untouched; ordinary scans still work.
 
 ## What "Scan this device" covers
 
@@ -43,6 +44,12 @@ Linux **Scan this device** stays on its startup root filesystem. Neither platfor
 
 ## Scan behavior
 
-Allocated size is filesystem-reported 512-byte blocks. Logical size is file length, with extra hard links excluded from both totals. Reflinks, compression, reserved space and snapshots can make allocation differ from actual space recoverable. The scan skips symbolic links, special files and nested filesystems outside the selected scope. There is **no folder-size or ordinary entry-count cutoff**. A bounded detail index keeps the window usable when you scan a large disk. Extra file and folder records roll into the nearest indexed folder; their bytes still count in totals. The interface says when entries were rolled up, and search, age, possible copies and largest-file lists include indexed names only. Unreadable paths, cancellation, deep directories and the extreme identity-tracking guard report partial coverage rather than probing with elevated privileges. Network/filesystem calls can delay cancellation until the OS returns control. Scan results stay in memory. The app only writes its own preferences and bookmarks, never the files being scanned.
+Allocated size is filesystem-reported 512-byte blocks. Logical size is file length, with extra hard links excluded from both totals. Reflinks, compression, reserved space and snapshots can make allocation differ from actual space recoverable. The scan skips symbolic links, special files and nested filesystems outside the selected scope. There is **no folder-size or ordinary entry-count cutoff**. A bounded detail index keeps the window usable when you scan a large disk. Extra file and folder records roll into the nearest indexed folder; their bytes still count in totals. The interface says when entries were rolled up, and search, age, possible copies and largest-file lists include indexed names only. Unreadable paths, cancellation, deep directories and the extreme identity-tracking guard report partial coverage rather than probing with elevated privileges. Network/filesystem calls can delay cancellation until the OS returns control. The app only writes its own preferences, bookmarks and saved scan, never the files being scanned.
+
+### Last scan on this device
+
+The desktop app stores one bounded copy of the latest successful scan, including folder and file names, paths, sizes, dates and coverage notes, in its owner-only `scan-history/latest.json` under its app config directory. This private local file isn’t encrypted. File contents, credentials and review selections are not stored or sent anywhere. Partial scans still carry their coverage notices; a failed, cancelled or safety-limited scan does not replace the saved map.
+
+Opening Disk Atlas reads the saved map only. It doesn’t open the source, grant permissions or scan in the background. **Rescan** is explicit. A folder chosen once requires the native picker again after relaunch; a remembered mount still goes through its existing volume and directory checks before any rescan. Items can’t be staged from the old map. Use **Settings → Clear saved scan** to remove the local history without changing the files on your disk.
 
 See [contributing](CONTRIBUTING.md), [changelog](CHANGELOG.md) and [design notes](docs/design.md).

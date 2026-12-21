@@ -148,6 +148,13 @@
           <select id="setting-metric" name="metric"><option value="allocated">On disk</option><option value="logical">Logical</option></select>
         </label>
       </fieldset>
+      <fieldset class="settings-group settings-lines" id="history-settings" hidden>
+        <legend>Saved scan</legend>
+        <div class="setting-row"><span><strong>Last results</strong>
+          <small id="history-note" aria-live="polite">Disk Atlas keeps the latest scan on this device.</small></span>
+          <button id="history-clear" type="button" class="quiet">Clear saved scan</button>
+        </div>
+      </fieldset>
       <div class="settings-foot">
         <button id="settings-reset" class="quiet" type="button">Reset to defaults</button>
         <span aria-live="polite" id="settings-note">Preferences stay on this device.</span>

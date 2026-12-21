@@ -363,15 +363,17 @@ try{
   // Exercise the actual frontend launch/cancel/mount states with synthetic IPC.
   const native=await browser.newPage();
   await native.addInitScript(payload=>{
-    let phase='idle', startup=false, cancelled=false;
+    let phase='idle', startup=false;
     globalThis.calls=[];
     globalThis.__TAURI__={core:{invoke:async (command,args)=>{
       globalThis.calls.push({command,args});
       switch(command){
-        case 'scan_this_device': startup=true;cancelled=false;phase='ready';return;
-        case 'choose_scan_root': startup=false;cancelled=false;phase='running';return;
-        case 'cancel_scan': cancelled=true;phase='ready';return;
+        case 'scan_this_device': startup=true;phase='ready';return;
+        case 'choose_scan_root': startup=false;phase='running';return;
+        case 'restore_last_scan': return null;
+        case 'cancel_scan': phase='stopped';return;
         case 'scan_status':
+          if(phase==='stopped'){phase='idle';return {phase:'stopped',completion:'cancelled'};}
           if(phase==='running')return {phase,visited:64,cancelling:false};
           if(phase==='ready'){
             phase='idle';
@@ -380,11 +382,11 @@ try{
               const nodes=payload.nodes.map((node,id)=>id===0?{...node,rollup,allocated:node.allocated+rollup.allocated,logical:node.logical+rollup.logical}:node);
               return {phase:'ready',snapshot:{...payload,root:'/',scope:'device',startup_data:true,examined:3430,unindexed:rollup.entries,nodes}};
             }
-            return {phase:'ready',snapshot:{...payload,completion:cancelled?'cancelled':'complete'}};
+            return {phase:'ready',snapshot:payload};
           }
           return {phase};
         case 'list_mounts': return [{id:7,label:'Lab share'}];
-        case 'scan_mount': startup=false;cancelled=false;phase='ready';return;
+        case 'scan_mount': startup=false;phase='ready';return;
         case 'forget_mount': return;
         default: throw new Error('Unknown IPC: '+command);
       }
@@ -414,6 +416,7 @@ try{
   await native.getByText('64 entries examined').waitFor();
   await native.getByRole('button',{name:'Cancel scan'}).click();
   await native.getByText('Scan cancelled',{exact:true}).waitFor();
+  assert(await native.getByRole('heading',{name:'Startup disk'}).isVisible(), 'a cancelled picker scan leaves the earlier map in view');
   await native.getByRole('navigation',{name:'Views'}).getByRole('button',{name:/Tailscale mounts/}).click();
   await native.getByRole('button',{name:'Scan Lab share'}).click();
   await native.getByRole('heading',{name:'Disk map',exact:true}).waitFor();
@@ -428,10 +431,11 @@ try{
   const mounts=await browser.newPage({viewport:{width:780,height:760},reducedMotion:'reduce'});
   const requests=[];
   const savedFolders=[];
-  let broken=false,denied=false,phase='idle';
+  let broken=false,denied=false,failedHistory=false,phase='idle';
   await mounts.exposeFunction('invokeFixture',async(command,args)=>{
     requests.push({command,args});
     switch(command){
+      case 'restore_last_scan': return null;
       case 'list_mounts':
         if(broken)throw new Error('Invalid local mount list');
         return savedFolders;
@@ -448,7 +452,8 @@ try{
       case 'forget_mount':
         assert.deepEqual(args,{id:42});
         if(denied)throw new Error('Could not update saved mounts');
-        savedFolders.splice(0);return true;
+        savedFolders.splice(0);
+        return {rescan_cleared:true,history_clear_failed:failedHistory};
       default:throw new Error('Unexpected bookmark IPC: '+command);
     }
   });
@@ -462,10 +467,10 @@ try{
   await mounts.goto(origin);
   await showMounts();await pick.click();
   await mounts.getByRole('heading',{name:'Disk map',exact:true}).waitFor();
-  await mounts.reload();
   requests.length=0;
+  await mounts.reload();
   await showMounts();await scanShare.waitFor();
-  assert.deepEqual(requests.map(r=>r.command),['list_mounts']);
+  assert.deepEqual(requests.map(r=>r.command),['restore_last_scan','list_mounts']);
   assert.equal(await mounts.evaluate(()=>JSON.stringify(localStorage).includes('Lab <share>')),false);
   assert.equal(await mounts.locator('#view-body share').count(),0);
   await scanShare.click();
@@ -478,8 +483,10 @@ try{
   denied=true;await forget.click();
   await mounts.getByText('Could not forget mount',{exact:true}).waitFor();
   assert.equal(await scanShare.count(),1);
-  denied=false;await forget.click();
+  denied=false;failedHistory=true;await forget.click();
   await mounts.getByText('No mounts added',{exact:true}).waitFor();
+  await mounts.getByText('Bookmark removed',{exact:true}).waitFor();
+  await mounts.getByText(/could not confirm removal of the saved scan/).waitFor();
   assert.equal(await mounts.locator('#rescan').isVisible(),false);
   await mounts.reload();await showMounts();
   await mounts.getByText('No mounts added',{exact:true}).waitFor();
@@ -489,6 +496,95 @@ try{
   assert.equal(await pick.count(),0);
   assert(await mounts.getByRole('button',{name:'Choose folder'}).isEnabled());
   await mounts.close();
+
+  // Relaunch through the real UI. The external fixture stands in for the
+  // native cache; it survives page reloads without using webview storage.
+  const history=await browser.newPage({reducedMotion:'reduce'});
+  const historyCalls=[];
+  const savedSnapshot=(file)=> {
+    const fixture=sampleSnapshot(1760000000);
+    fixture.nodes[fixture.nodes.findIndex(node=>node.kind==='file')].name=file;
+    return {...fixture,root:'/',scope:'device'};
+  };
+  let stored=null,pending=null,rescanOutcome='error';
+  await history.exposeFunction('invokeHistoryFixture',async(command,args)=>{
+    historyCalls.push(command);
+    switch(command){
+      case 'restore_last_scan': return stored;
+      case 'clear_saved_scan': stored=null;return;
+      case 'list_mounts': return [];
+      case 'scan_this_device': pending={phase:'ready',snapshot:savedSnapshot('original-cache-fixture.mov')};return;
+      case 'rescan_root':
+        assert.equal(Object.keys(args??{}).length,0,'a cached rescan never sends a path over IPC');
+        if(rescanOutcome==='error')pending={phase:'error',message:'The source is unavailable'};
+        else if(rescanOutcome==='cancel')pending={phase:'running',visited:17,cancelling:false};
+        else pending={phase:'ready',snapshot:savedSnapshot('fresh-cache-fixture.mov')};
+        return;
+      case 'choose_scan_root':
+        assert.deepEqual(args,{asMount:false});
+        pending={phase:'picker_closed'};return;
+      case 'cancel_scan': pending={phase:'stopped',completion:'cancelled'};return;
+      case 'scan_status':
+        if(!pending)return {phase:'idle'};
+        if(pending.phase==='running')return pending;
+        {
+          const result=pending;pending=null;
+          if(result.phase==='ready')stored={snapshot:result.snapshot,requires_picker:false};
+          return result;
+        }
+      default:throw new Error('Unexpected history IPC: '+command);
+    }
+  });
+  await history.addInitScript(()=>{
+    globalThis.__TAURI__={core:{invoke:(name,args)=>globalThis.invokeHistoryFixture(name,args)}};
+  });
+  await history.goto(origin);
+  await history.getByRole('button',{name:/Scan this (device|Mac)/}).click();
+  await history.getByRole('heading',{name:'Startup disk'}).waitFor();
+  await history.waitForFunction(()=>document.getElementById('status-title').textContent==='Scan complete');
+  historyCalls.length=0;
+  await history.reload();
+  await history.getByText('Previous scan',{exact:true}).waitFor();
+  assert.deepEqual(historyCalls,['restore_last_scan'],'opening the cached map does not rescan or list mounts');
+  await history.getByRole('navigation',{name:'Views'}).getByRole('button',{name:/Largest files/}).click();
+  await history.getByRole('button',{name:/original-cache-fixture/}).click();
+  assert.equal(await history.getByRole('button',{name:'Add to review',exact:true}).count(),0);
+  assert.equal(await history.evaluate(()=>JSON.stringify(localStorage).includes('original-cache-fixture')),false);
+  const rescanCached=history.getByRole('button',{name:'Rescan startup disk',exact:true});
+  await rescanCached.click();
+  await history.getByText('The source is unavailable',{exact:true}).waitFor();
+  assert(await history.getByText('Previous scan',{exact:true}).isVisible());
+  assert(stored.snapshot.nodes.some(node=>node.name==='original-cache-fixture.mov'));
+  rescanOutcome='cancel';
+  await rescanCached.click();
+  await history.getByText('17 entries examined',{exact:true}).waitFor();
+  await history.getByRole('button',{name:'Cancel scan',exact:true}).click();
+  await history.getByText('Scan cancelled',{exact:true}).waitFor();
+  assert(await history.getByText('Previous scan',{exact:true}).isVisible());
+
+  rescanOutcome='ok';
+  await rescanCached.click();
+  await history.waitForFunction(()=>document.getElementById('status-title').textContent==='Scan complete');
+  assert(stored.snapshot.nodes.some(node=>node.name==='fresh-cache-fixture.mov'));
+  await history.reload();
+  await history.getByText('Previous scan',{exact:true}).waitFor();
+  await history.getByRole('navigation',{name:'Views'}).getByRole('button',{name:/Largest files/}).click();
+  await history.getByRole('button',{name:/fresh-cache-fixture/}).waitFor();
+
+  stored={snapshot:{...stored.snapshot,scope:'folder',root:'/Disposable fixture'},requires_picker:true};
+  await history.reload();
+  await history.getByRole('button',{name:'Rescan folder…',exact:true}).click();
+  await history.getByText('Previous scan · Scan complete',{exact:true}).waitFor();
+  assert(historyCalls.includes('choose_scan_root'),'a one-time folder always goes through the picker again');
+  await history.getByRole('button',{name:'Settings',exact:true}).click();
+  await history.getByRole('button',{name:'Clear saved scan',exact:true}).click();
+  await history.getByText('Saved scan cleared. Your files were not changed.',{exact:true}).waitFor();
+  assert.equal(stored,null);
+  historyCalls.length=0;
+  await history.reload();
+  await history.getByRole('heading',{name:'Scan your disk.'}).waitFor();
+  assert.deepEqual(historyCalls,['restore_last_scan']);
+  await history.close();
 
   const mac=await browser.newPage({reducedMotion:'reduce'});
   await mac.addInitScript(payload=>{
@@ -500,6 +596,7 @@ try{
       switch(command){
         case 'scan_this_device': scope='device';ready=true;return;
         case 'scan_home': scope='home';ready=true;return;
+        case 'restore_last_scan': return null;
         case 'rescan_root': ready=true;return;
         case 'list_mounts': return [];
         case 'scan_status': {
@@ -558,7 +655,7 @@ try{
   assert(await mac.getByRole('button',{name:'Settings',exact:true}).isVisible());
   assert(await mac.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
   assert.equal(await native.locator('[data-tauri-drag-region]').count(),await native.evaluate(()=>/Mac/.test(navigator.platform||navigator.userAgent)?2:0));
-  console.log('Chromium passed: shared viewport dither, loaded local variable font, motion toggles, local settings and custom color, five-level labeled rings, depth, keyboard and directional transitions, all views, global folder/file search, inspector, small window, reduced motion, no external requests and mock native scan/cancel/mount and Mac Home drill, separate scan and rescan.');
+  console.log('Chromium passed: shared viewport dither, loaded local variable font, motion toggles, local settings and custom color, five-level labeled rings, depth, keyboard and directional transitions, all views, global folder/file search, inspector, small window, reduced motion, no external requests and mock native scan/cancel/mount, saved scan relaunch, and Mac Home drill, separate scan and rescan.');
 } finally {
   await browser?.close();
   await new Promise(resolve=>server.close(resolve));

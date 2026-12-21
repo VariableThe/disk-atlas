@@ -1,12 +1,13 @@
 //! Read-only, directory-relative filesystem traversal for Disk Atlas.
 #![forbid(unsafe_code)]
 
+pub mod history;
 pub mod mounts;
 
 use cap_fs_ext::DirExt;
 use cap_std::ambient_authority;
 use cap_std::fs::{Dir, Metadata, MetadataExt, ReadDir};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::{
     collections::HashSet,
     ffi::OsStr,
@@ -25,15 +26,15 @@ const WARNING_LIMIT: usize = 48;
 #[cfg(any(target_os = "macos", test))]
 const DATA_PATH: &str = "/System/Volumes/Data";
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Kind { Folder, File, Skipped }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Scope { Folder, Device, Home }
 
-#[derive(Clone, Copy, Debug, Default, Serialize)]
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
 pub struct Rollup {
     pub entries: usize,
     pub allocated: u64,
@@ -48,7 +49,7 @@ impl Rollup {
     }
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct Node {
     pub parent: Option<usize>,
     pub name: String,
@@ -61,21 +62,21 @@ pub struct Node {
     pub incomplete: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub anchor: Option<String>,
-    #[serde(skip_serializing_if = "Rollup::empty")]
+    #[serde(default, skip_serializing_if = "Rollup::empty")]
     pub rollup: Rollup,
 }
 
-#[derive(Debug, PartialEq, Eq, Serialize)]
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Completion { Complete, Partial, Cancelled, SafetyLimit }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct Warning {
     pub node: usize,
-    pub reason: &'static str,
+    pub reason: String,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct Snapshot {
     pub root: String,
     pub scope: Scope,
@@ -92,11 +93,11 @@ pub struct Snapshot {
     pub skipped: usize,
     pub errors: usize,
     pub warnings: Vec<Warning>,
-    #[serde(skip_serializing)]
+    #[serde(skip)]
     pub root_identity: (u64, u64),
 }
 
-#[derive(Debug, Default, Serialize)]
+#[derive(Debug, Default, Serialize, Deserialize)]
 pub struct MacCoverage {
     /// The actual indexed Home node from this scan (not another scan or a path).
     pub home_node: Option<usize>,
@@ -253,7 +254,7 @@ fn warning(snapshot: &mut Snapshot, node_id: usize, reason: &'static str, error:
     if error { snapshot.errors += 1; } else { snapshot.skipped += 1; }
     snapshot.nodes[node_id].incomplete = true;
     if snapshot.warnings.len() < WARNING_LIMIT {
-        snapshot.warnings.push(Warning { node: node_id, reason });
+        snapshot.warnings.push(Warning { node: node_id, reason: reason.into() });
     }
 }
 

@@ -5,6 +5,7 @@ import {
 import { atlasWave } from './wave.mjs';
 import { measureQuietZones } from './wave-layout.mjs';
 import { orbitLayout, orbitScene, orbitDemo } from './orbit.mjs';
+import { startOrbitMorph } from './orbit-morph.mjs';
 import { DEFAULT_PREFS, MAP_VIEWS, PALETTES, TEXTURES, paletteFor, readPreferences, savePreferences, validatePreferences } from './preferences.mjs';
 import { contrastInk, hexToRgb } from './color.mjs';
 import { bindAccentPicker } from './accent-picker.mjs';
@@ -42,7 +43,7 @@ let index = null, demo = false, busy = false, canRescan = false;
 let previous = false, needsPicker = false, scanSaved = true, restoring = native, clearing = false, forgetting = false;
 const scanBlocked=()=>busy||restoring||clearing||forgetting;
 let view = 'atlas', chart = defaults.map, metric = defaults.metric, folder = 0, selected = null;
-let ringLevels=5;
+let ringLevels=5, currentOrbit=null;
 let staged = [], pageSize = 100, query = '', minSize = 0, age = 'all', savedMounts = [];
 let notice = null;
 const selectionPanel = $('selection');
@@ -70,19 +71,25 @@ function empty(title, info) {
   return container;
 }
 function readableCount(n) { return Number(n).toLocaleString('en'); }
+const ringsCanMove=()=>!reduced.matches&&defaults.motion!=='paused'&&!document.hidden;
 function updateMotion() {
   const disabled = reduced.matches;
   const inactive=defaults.motion==='paused'||disabled;
   $('motion').textContent=inactive?'Motion off':'Motion on';
   $('motion').setAttribute('aria-pressed',String(!inactive));
   $('motion').disabled=disabled;
-  $('motion').title=disabled?'Your operating system requests reduced motion':'Toggle decorative wave motion';
+  $('motion').title=disabled?'Your operating system requests reduced motion':'Toggle decorative motion';
   document.body.toggleAttribute('data-still',inactive);
-  if(inactive)document.querySelector('.orbit-frame[data-depth-change]')?.removeAttribute('data-depth-change');
+  if(inactive){
+    currentOrbit?.settle();
+    document.querySelector('.orbit-frame[data-depth-change]')?.removeAttribute('data-depth-change');
+  }
   wave.setMotion(!inactive);
 }
 const wave=atlasWave($('wave'),measureQuietZones);
 reduced.addEventListener?.('change',updateMotion);
+window.addEventListener('resize',()=>currentOrbit?.settle());
+document.addEventListener('visibilitychange',()=>{if(document.hidden)currentOrbit?.settle();});
 $('motion').addEventListener('click',()=>changePreferences({motion:defaults.motion==='paused'?'system':'paused'}));
 
 function applyAppearance(){
@@ -326,7 +333,9 @@ function segment(group, options, picked, onPick) {
   }
   return box;
 }
-function render(depthChange=null) {
+function render(depthChange=null,origin=null) {
+  currentOrbit?.settle(true);
+  currentOrbit=null;
   refreshTop(); renderSummary();
   $('content').hidden=!index && view==='atlas';
   document.querySelectorAll('#nav [data-view]').forEach(button=>{
@@ -379,7 +388,7 @@ function render(depthChange=null) {
     if(index.snapshot.unindexed && ['largest','search','copies','age'].includes(view)){
       body.append(el('p','notice',readableCount(index.snapshot.unindexed)+' entries were counted in disk totals but not indexed by name. This view shows indexed files only.'));
     }
-    if(view==='atlas') renderAtlas(body,depthChange);
+    if(view==='atlas') renderAtlas(body,depthChange,origin);
     if(view==='largest'||view==='search') renderSearch(body);
     if(view==='copies') renderCopies(body);
     if(view==='age') renderAge(body);
@@ -387,11 +396,12 @@ function render(depthChange=null) {
   }
   renderSelection();wave.layout();
 }
-function focusCrumb(){ document.querySelector('.crumbs [aria-current]')?.focus(); }
+function focusCrumb(preventScroll=false){ document.querySelector('.crumbs [aria-current]')?.focus({preventScroll}); }
 function drill(id, focus=false){
   const depthChange=id===folder?null:branch(index,folder).includes(id)?'up':'down';
-  folder=id; selected=null; pageSize=100; render(depthChange);
-  if(focus) focusCrumb();
+  const origin=depthChange==='down'&&ringsCanMove()?currentOrbit?.origin(id):null;
+  folder=id; selected=null; pageSize=100; render(depthChange,origin);
+  if(focus) focusCrumb(!!origin);
 }
 function chooseNode(id, focus=false){
   const n=index.nodes[id];
@@ -471,7 +481,7 @@ function rows(ids, options={}) {
   }
   return pane;
 }
-function renderAtlas(body,depthChange){
+function renderAtlas(body,depthChange,origin){
   renderCrumbs(body);
   const ids=[...index.children[folder]].sort((a,b)=>index.nodes[b][metric]-index.nodes[a][metric]||a-b);
   const rollup=index.nodes[folder].rollup;
@@ -491,7 +501,8 @@ function renderAtlas(body,depthChange){
   focus.append(el('h3','','Contents'),el('p','',readableCount(ids.length)+' indexed '+(ids.length===1?'item':'items')));
   side.append(focus);
   if(chart==='Rings'&&hasRingValues){
-    const orbit=rings(depthChange);
+    const orbit=rings(depthChange,origin);
+    currentOrbit=orbit;
     canvas.classList.add('chart-plate');
     canvas.append(orbit.node);
     side.append(rows(ids,{compact:true,title:'Name',legend:true,colors:orbit.colors,total:index.nodes[folder][metric],preview:orbit.preview}));
@@ -578,10 +589,10 @@ function interactiveSVG(node, label, action){
   node.addEventListener('click',action);
   node.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();action();}});
 }
-function rings(depthChange){
+function rings(depthChange,origin){
   const layout=orbitLayout(index,folder,metric,ringLevels,palette().accent);
   const frame=el('div','orbit-frame');
-  if(depthChange&&defaults.motion!=='paused'&&!reduced.matches)frame.dataset.depthChange=depthChange;
+  if(depthChange&&ringsCanMove())frame.dataset.depthChange=depthChange;
   const graph=svgDesc(orbitScene(layout));
   graph.classList.add('orbit-svg');
   const caption=el('div','orbit-readout');
@@ -591,8 +602,11 @@ function rings(depthChange){
   const marks=new Map([...graph.querySelectorAll('.orbit-sector')].map(n=>[n.dataset.mark,n]));
   const branchRows=()=>frame.closest('.atlas-region')?.querySelectorAll('.with-share[data-id]')??[];
   const links=new Map(layout.sectors.map(s=>[s.key,s]));
+  const sectorsById=new Map(layout.sectors.filter(s=>s.id!==null).map(s=>[s.id,s]));
   const siblings=new Map();
+  let morph=null;
   function preview(active){
+    if(morph)return;
     graph.classList.toggle('has-preview',!!active);
     for(const group of marks.values())
       group.classList.toggle('lit',!!active&&Number(group.dataset.branch)===active.branch);
@@ -623,13 +637,34 @@ function rings(depthChange){
       if(event.key==='ArrowUp') target=links.get(sector.parentKey);
       if(!target)return;
       event.preventDefault();
+      morph?.finish();
       marks.get(target.key)?.focus();
     });
   }
   const hub=graph.querySelector('[data-hub]');
   if(folder!==0)interactiveSVG(hub,'Go up one folder',()=>drill(index.nodes[folder].parent,true));
   frame.append(graph,caption);
-  return {node:frame,colors:layout.branches,preview};
+  if(origin&&ringsCanMove()){
+    morph=startOrbitMorph(frame,graph,origin,layout,()=>{
+      morph=null;
+      const active=graph.querySelector('.orbit-sector[role=button]:focus')??
+        graph.querySelector('.orbit-sector[role=button]:hover');
+      preview(links.get(active?.dataset.mark)??null);
+    });
+    if(morph){name.textContent=layout.label;size.textContent='Opening folder…';}
+  }
+  return {
+    node:frame,colors:layout.branches,preview,
+    settle:discard=>morph?.finish(discard),
+    origin:id=>{
+      const sector=sectorsById.get(id);
+      if(!sector)return null;
+      return morph?.capture(sector)??{
+        anchor:sector,sectors:layout.sectors,
+        highlighted:graph.querySelector('.orbit-sector.lit')?.dataset.branch,
+      };
+    },
+  };
 }
 function renderSearch(body){
   const filters=el('div','filter-line');
@@ -869,6 +904,7 @@ $('nav').addEventListener('click',event=>{
 });
 document.addEventListener('keydown',event=>{
   if($('settings-dialog').open)return;
+  if(event.key==='Tab')currentOrbit?.settle();
   if((event.metaKey||event.ctrlKey)&&event.key===','){
     event.preventDefault();openSettings();return;
   }

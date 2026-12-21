@@ -9,11 +9,12 @@ const require=createRequire(import.meta.url);
 const { chromium }=require(process.env.PLAYWRIGHT_CORE??'playwright-core');
 const server=await preview(0);
 
-async function clickPaintedShape(page, target, shapeSelector){
+async function clickPaintedShape(page, target, shapeSelector, { instant=false }={}){
   // An annular slice is concave: the center of its bounding box can be in
   // the hole, over another slice or the hub. Choose a painted, unobscured
   // point and still use a real browser pointer click.
-  await target.scrollIntoViewIfNeeded();
+  if(instant)await target.evaluate(group=>group.scrollIntoView({block:'nearest',inline:'nearest',behavior:'instant'}));
+  else await target.scrollIntoViewIfNeeded();
   const point=await target.evaluate((group,selector)=>{
     const shape=group.querySelector(selector);
     if(!(shape instanceof SVGGeometryElement))return null;
@@ -154,6 +155,7 @@ try{
   const nested=page.locator('.orbit-svg').getByRole('button',{name:/^Composites,/}).first();
   await clickPaintedShape(page,nested,'.orbit-shape');
   assert.equal(await crumbs.getByRole('button',{name:'Composites',exact:true}).getAttribute('aria-current'),'location');
+  assert.equal(await page.locator('.orbit-morph-ghost').count(),0,'repeated clicks with reduced motion are immediate');
   await clickPaintedShape(page,page.getByRole('button',{name:'Go up one folder'}),'.orbit-disc');
   assert.equal(await projects.getAttribute('aria-current'),'location');
   const before=await page.locator('.orbit-sector').count();
@@ -205,26 +207,96 @@ try{
   assert.deepEqual(external,[]);
 
   const animated=await browser.newPage({viewport:{width:1440,height:990},reducedMotion:'no-preference'});
+  const animationErrors=[];
+  animated.on('pageerror',error=>animationErrors.push(error.message));
+  // A paused browser clock lets us inspect actual painted paths before the
+  // tween, during it, and after it, without depending on runner speed.
+  await animated.clock.install({time:new Date('2026-12-01T10:00:00Z')});
+  await animated.clock.pauseAt(new Date('2026-12-01T10:05:00Z'));
   await animated.goto(origin+'/?demo=1');
+  await animated.evaluate(()=>document.fonts.ready.then(()=>null));
   const scope=animated.getByRole('navigation',{name:'Folder path'});
-  const entered=animated.locator('.orbit-svg').getByRole('button',{name:/^Projects,/}).first();
-  await entered.focus();
-  await animated.keyboard.press('Enter');
-  await scope.getByRole('button',{name:'Projects',exact:true}).waitFor();
-  assert.equal(await animated.locator('.orbit-frame').getAttribute('data-depth-change'),'down');
-  assert.equal(await animated.locator('.orbit-svg').evaluate(svg=>getComputedStyle(svg).animationName),'orbit-resolve');
+  const graph=animated.locator('.orbit-svg');
+  const anchor=graph.locator('[data-morph-anchor]');
+  const ghost=graph.locator('.orbit-morph-ghost');
+  const entered=graph.getByRole('button',{name:/^Projects,/}).first();
+  const enteredShape=entered.locator('.orbit-shape');
+  const originalPath=await enteredShape.getAttribute('d'), originalFill=await enteredShape.getAttribute('fill');
+  await clickPaintedShape(animated,entered,'.orbit-shape',{instant:true});
+  assert.equal(await scope.getByRole('button',{name:'Projects',exact:true}).getAttribute('aria-current'),'location');
+  assert.equal(await graph.locator('.orbit-primary').evaluate(g=>Number(getComputedStyle(g).opacity)),0);
+  assert.equal(await anchor.getAttribute('d'),originalPath,'the first frame is still the clicked wedge');
+  assert.equal(await anchor.getAttribute('fill'),originalFill);
+  assert.equal(await ghost.getAttribute('aria-hidden'),'true');
   assert.equal(await animated.locator('.orbit-dashed').evaluate(guide=>getComputedStyle(guide).animationName),'orbit-guide-in');
   assert(await animated.evaluate(()=>document.activeElement.getAttribute('aria-current')==='location'));
-  await clickPaintedShape(animated,animated.getByRole('button',{name:'Go up one folder'}),'.orbit-disc');
-  assert.equal(await animated.locator('.orbit-frame').getAttribute('data-depth-change'),'up');
+  const plot=await graph.elementHandle();
+  await animated.clock.runFor(240);
+  assert.notEqual(await anchor.getAttribute('d'),originalPath,'the wedge must expand, not just fade the plot');
+  const midChildOpacity=await graph.locator('.orbit-primary').evaluate(g=>Number(getComputedStyle(g).opacity));
+  assert(midChildOpacity>0&&midChildOpacity<1,'children are visible during the actual morph');
+  const child=graph.getByRole('button',{name:/^Composites,/}).first();
+  const midChildPath=await child.locator('.orbit-shape').getAttribute('d');
+  if(process.env.SCREENSHOT_DIR){
+    await animated.screenshot({path:process.env.SCREENSHOT_DIR+'/disk-atlas-orbit-midpoint.png'});
+  }
+  await animated.clock.runFor(550);
+  assert.equal(await ghost.count(),0);
+  assert.notEqual(await child.locator('.orbit-shape').getAttribute('d'),midChildPath,'child geometry settles at its true layout');
+  assert.equal(await graph.locator('.orbit-primary').evaluate(g=>Number(getComputedStyle(g).opacity)),1);
+  assert(await animated.evaluate(node=>document.querySelector('.orbit-svg')===node,plot),'the animation must not remount the plot per frame');
+  await plot.dispose();
+  const settledHover=await graph.evaluate(svg=>svg.querySelector('.orbit-sector[role=button]:hover title')?.textContent.split(' · ')[0]??null);
+  if(settledHover)assert.equal(await animated.locator('.orbit-readout strong').textContent(),settledHover);
+  await animated.mouse.move(380,120);
+  if(process.env.SCREENSHOT_DIR){
+    await animated.screenshot({path:process.env.SCREENSHOT_DIR+'/disk-atlas-orbit-open.png'});
+  }
+
+  await clickPaintedShape(animated,animated.getByRole('button',{name:'Go up one folder'}),'.orbit-disc',{instant:true});
   assert.equal(await animated.locator('.orbit-dashed').evaluate(guide=>getComputedStyle(guide).animationName),'orbit-guide-out');
-  await animated.getByRole('button',{name:'Motion on'}).click();
   await entered.focus();
   await animated.keyboard.press('Enter');
-  await scope.getByRole('button',{name:'Projects',exact:true}).waitFor();
-  assert.equal(await animated.locator('.orbit-svg').evaluate(svg=>getComputedStyle(svg).animationName),'none');
-  await animated.getByRole('button',{name:'Motion off'}).click();
-  assert.equal(await animated.locator('.orbit-svg').evaluate(svg=>getComputedStyle(svg).animationName),'none','turning motion back on must not replay a past drill');
+  assert.equal(await ghost.count(),1,'keyboard opening also morphs');
+  await animated.clock.runFor(256);
+  const movingChildPath=await child.locator('.orbit-shape').getAttribute('d');
+  await clickPaintedShape(animated,child,'.orbit-shape',{instant:true});
+  assert.equal(await scope.getByRole('button',{name:'Composites',exact:true}).getAttribute('aria-current'),'location');
+  assert.equal(await ghost.count(),1,'a second visible wedge replaces the in-flight morph');
+  assert.equal(await anchor.getAttribute('d'),movingChildPath,'the second opening starts from the actual moving wedge');
+  await scope.getByRole('button',{name:'Projects',exact:true}).focus();
+  await animated.keyboard.press('Enter');
+  assert.equal(await ghost.count(),0,'going back cancels the old animation');
+  await animated.clock.runFor(550);
+  assert.equal(await scope.getByRole('button',{name:'Projects',exact:true}).getAttribute('aria-current'),'location');
+
+  await child.focus();
+  await animated.keyboard.press('Enter');
+  assert.equal(await ghost.count(),1);
+  await animated.setViewportSize({width:900,height:830});
+  await animated.clock.runFor(70);
+  assert.equal(await ghost.count(),0,'resize settles the plot without replay');
+  assert.equal(await scope.getByRole('button',{name:'Composites',exact:true}).getAttribute('aria-current'),'location');
+  assert(await animated.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  await scope.getByRole('button',{name:'Projects',exact:true}).focus();
+  await animated.keyboard.press('Enter');
+  await child.focus();
+  await animated.keyboard.press('Enter');
+  assert.equal(await ghost.count(),1);
+  await animated.getByRole('button',{name:'Motion on'}).focus();
+  await animated.keyboard.press('Enter');
+  assert.equal(await ghost.count(),0,'opting out mid-transition settles immediately');
+  await scope.getByRole('button',{name:'Projects',exact:true}).focus();
+  await animated.keyboard.press('Enter');
+  await child.focus();
+  await animated.keyboard.press('Enter');
+  assert.equal(await ghost.count(),0);
+  assert.equal(await graph.evaluate(svg=>getComputedStyle(svg).animationName),'none');
+  await animated.getByRole('button',{name:'Motion off'}).focus();
+  await animated.keyboard.press('Enter');
+  await animated.clock.runFor(550);
+  assert.equal(await ghost.count(),0,'turning motion back on must not replay a past opening');
+  assert.deepEqual(animationErrors,[]);
   await animated.close();
 
   const customize=await browser.newPage({viewport:{width:780,height:760},reducedMotion:'reduce'});

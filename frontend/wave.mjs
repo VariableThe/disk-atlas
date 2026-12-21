@@ -35,10 +35,12 @@ export function waveGrid(width,height){
   return {w,h,cell,width,height};
 }
 
-// Soft pockets dim the wave under actual controls, not whole rectangular panes.
-// Regions are viewport coordinates; scrolling/resize uses the same fixed field.
+// Fade smoothly from the medial line of text-shaped capsules. The plot
+// receives a shallow oval. Add their density, never select the darkest
+// rectangle, so overlaps cannot draw a seam or turn into opaque panels.
 export function quietWaveMask(grid,regions){
-  const {w,h,width,height}=grid, gain=new Float32Array(w*h).fill(1);
+  const {w,h,width,height}=grid, density=new Float32Array(w*h);
+  const floor=.13;
   for(const {left,top,right,bottom,quiet,falloff,ellipse} of regions){
     if(right<=left||bottom<=top||falloff<=0)continue;
     const fromX=clamp(Math.floor((left-falloff)/width*w),0,w);
@@ -46,20 +48,30 @@ export function quietWaveMask(grid,regions){
     const fromY=clamp(Math.floor((top-falloff)/height*h),0,h);
     const toY=clamp(Math.ceil((bottom+falloff)/height*h),0,h);
     const cx=(left+right)/2,cy=(top+bottom)/2,rx=(right-left)/2,ry=(bottom-top)/2;
+    const armX=Math.max(0,rx-ry),armY=Math.max(0,ry-rx),reach=Math.min(rx,ry)+falloff;
+    const strength=Math.log((1-floor)/(clamp(quiet,floor+.02,1)-floor));
+    const divideX=1/(ellipse?rx+falloff:reach),divideY=1/(ellipse?ry+falloff:reach);
     for(let y=fromY;y<toY;y++){
-      const py=(y+.5)*height/h;
+      const py=Math.abs((y+.5)*height/h-cy);
+      const dy=(ellipse?py:Math.max(0,py-armY))*divideY;
       for(let x=fromX;x<toX;x++){
-        const px=(x+.5)*width/w;
-        const distance=ellipse
-          ? (Math.hypot((px-cx)/rx,(py-cy)/ry)-1)*Math.min(rx,ry)
-          : Math.hypot(Math.max(0,left-px,px-right),Math.max(0,top-py,py-bottom));
-        const factor=quiet+(1-quiet)*smooth(distance/falloff);
-        const i=y*w+x;
-        gain[i]=Math.min(gain[i],factor);
+        const px=Math.abs((x+.5)*width/w-cx);
+        const dx=(ellipse?px:Math.max(0,px-armX))*divideX;
+        const weight=1-dx*dx-dy*dy;
+        if(weight>0)density[y*w+x]+=strength*weight*weight*weight;
       }
     }
   }
-  return gain;
+  for(let i=0;i<density.length;i++)density[i]=floor+(1-floor)*Math.exp(-density[i]);
+  return density;
+}
+
+// New labels are protected on the first frame. Where a label goes away,
+// restore the same underlying wave gently instead of cutting to full ink.
+export function releaseQuietMask(from,target,out,progress){
+  const position=smooth(progress);
+  for(let i=0;i<out.length;i++)out[i]=target[i]<=from[i]?target[i]:from[i]+(target[i]-from[i])*position;
+  return out;
 }
 
 export function wavePixels(grid,phase=.85,quiet=null,out=new Uint8ClampedArray(grid.w*grid.h*4),marks=null,inks=null){
@@ -141,6 +153,7 @@ export function atlasWave(canvas,measureZones){
   const ctx=canvas.getContext('2d');
   if(!ctx)return {setMotion(){},setAppearance(){},layout(){}};
   let enabled=false,dirty=true,grid=null,gain=null,frame=0,last=0,phase=.85,image=null,colors=null,marks=null,inks=null,strength=1;
+  let targetGain=null,fadeFrom=null,fadeAt=0,paintedAt=-Infinity;
   function layout(){
     dirty=true;
     if(frame===0&&strength>0&&!document.hidden)frame=requestAnimationFrame(draw);
@@ -148,7 +161,8 @@ export function atlasWave(canvas,measureZones){
   function draw(timestamp){
     frame=0;
     if(document.hidden||strength===0)return;
-    const relayout=dirty;
+    const paintDue=timestamp-paintedAt>=FRAME_MS;
+    const relayout=dirty&&paintDue;
     if(relayout){
       const {width,height}=canvas.getBoundingClientRect();
       grid=waveGrid(width,height);
@@ -158,24 +172,39 @@ export function atlasWave(canvas,measureZones){
         image=ctx.createImageData(wide,tall);
         colors=new Uint8ClampedArray(grid.w*grid.h*4);
         marks=new Uint8Array(grid.w*grid.h);
+        gain=null;fadeFrom=null;
       }
-      gain=quietWaveMask(grid,measureZones());
+      const next=quietWaveMask(grid,measureZones());
+      if(enabled&&gain){
+        fadeFrom??=new Float32Array(gain.length);
+        fadeFrom.set(gain);targetGain=next;fadeAt=timestamp;
+      }else{
+        gain=next;targetGain=null;
+      }
       dirty=false;
     }
-    const animate=enabled&&(!last||timestamp-last>=FRAME_MS);
+    const animate=enabled&&paintDue;
     if(relayout||animate){
       if(animate){phase+=last?Math.min(.028,(timestamp-last)*DRIFT_PER_MS):0;last=timestamp;}
+      if(targetGain){
+        const progress=(timestamp-fadeAt)/150;
+        if(!enabled||progress>=1){gain=targetGain;targetGain=null;}
+        else releaseQuietMask(fadeFrom,targetGain,gain,progress);
+      }
       wavePixels(grid,phase,gain,colors,marks,inks);
       rasterizeWave(grid,colors,marks,image.data);
       ctx.putImageData(image,0,0);
+      paintedAt=timestamp;
     }
-    if(enabled)frame=requestAnimationFrame(draw);
+    if(enabled||dirty)frame=requestAnimationFrame(draw);
   }
   const resize=new ResizeObserver(layout);
   resize.observe(canvas);
   const shell=document.querySelector('.shell');
   if(shell)resize.observe(shell);
-  window.addEventListener('scroll',layout,{passive:true});
+  window.addEventListener('scroll',({target})=>{
+    if(target===document||target===window||target.closest?.('.shell'))layout();
+  },{passive:true,capture:true});
   document.addEventListener('visibilitychange',()=>{
     if(frame)cancelAnimationFrame(frame);
     frame=0;last=0;

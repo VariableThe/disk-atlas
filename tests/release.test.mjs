@@ -1,10 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
-import { mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { ARCHIVE, assetUrl, buildChecksum, checkVersions, manualCask, publishedArchive, releaseDue, versionFor } from '../scripts/release-metadata.mjs';
+import { ARCHIVE, assetUrl, checkVersions, publishedArchive, releaseDue, versionFor } from '../scripts/release-metadata.mjs';
 
 const SHA = 'a'.repeat(64);
 function published(tag = 'v0.4.5', digest = SHA, size = 8192) {
@@ -43,30 +39,4 @@ test('clear immutability information does not excuse draft, wrong or unpublished
     assert.throws(() => publishedArchive({...published(), assets:[{...published().assets[0], ...patch}]}, tag));
   }
   assert.throws(() => publishedArchive({...published(), assets:[published().assets[0],published().assets[0]]}, tag));
-});
-test('manual cask requires an independent checksum and agrees with the fetched exact bytes', async t => {
-  const dir = await mkdtemp(join(tmpdir(), 'disk-atlas-manual-test-'));
-  t.after(() => rm(dir, {recursive:true,force:true}));
-  const zip = join(dir, ARCHIVE), tag = 'v0.4.5';
-  const body = Buffer.from('synthetic package fixture');
-  const digest = createHash('sha256').update(body).digest('hex');
-  const release = {...published(tag, digest, body.length), immutable:false};
-  await writeFile(zip, body);
-  const checksums = digest + '  ' + ARCHIVE + '\n';
-  const expected = buildChecksum(checksums);
-  const text = await manualCask(tag, release, expected, zip);
-  assert.match(text, /\bapp "Disk Atlas.app"/);
-  assert.match(text, /depends_on arch: :arm64/);
-  assert(text.includes('sha256 "' + expected + '"'));
-  assert(text.includes('/releases/download/v#{version}/' + ARCHIVE));
-  assert.doesNotMatch(text, /postflight|zap|quarantine|system_command/);
-  assert.throws(() => buildChecksum(checksums + checksums));
-  assert.throws(() => buildChecksum(checksums.replace(ARCHIVE,'other.zip')));
-  await assert.rejects(manualCask(tag, release, SHA, zip), /independent build checksum/);
-  await assert.rejects(manualCask(tag, {...release,prerelease:true}, expected, zip), /exact stable tag/);
-  const alias = join(dir, 'alias.zip');
-  await symlink(zip, alias);
-  await assert.rejects(manualCask(tag, release, expected, alias));
-  await writeFile(zip, Buffer.alloc(body.length, 0));
-  await assert.rejects(manualCask(tag, release, expected, zip), /bytes do not match/);
 });

@@ -9,16 +9,27 @@ import { startOrbitMorph } from './orbit-morph.mjs';
 import { DEFAULT_PREFS, MAP_VIEWS, PALETTES, TEXTURES, paletteFor, readPreferences, savePreferences, validatePreferences } from './preferences.mjs';
 import { contrastInk, hexToRgb } from './color.mjs';
 import { bindAccentPicker } from './accent-picker.mjs';
+import { connectAndroidBridge } from './android-bridge.mjs';
 
 const $ = id => document.getElementById(id);
-const invoke = window.__TAURI__?.core?.invoke;
+const androidInvoke = connectAndroidBridge(window.diskAtlasAndroid);
+const isAndroid = androidInvoke !== null;
+const invoke = androidInvoke ?? window.__TAURI__?.core?.invoke;
 const native = typeof invoke === 'function';
-const isMac = /Mac/.test(navigator.platform || navigator.userAgent);
+const isMac = !isAndroid && /Mac/.test(navigator.platform || navigator.userAgent);
 if(native&&isMac){
   document.body.classList.add('mac-overlay');
   for(const id of ['titlebar-brand','titlebar-drag'])$(id).setAttribute('data-tauri-drag-region','');
 }
 $('device-label').textContent = isMac ? 'Scan this Mac' : 'Scan this device';
+if(isAndroid){
+  $('device').hidden=true;
+  $('choose').classList.remove('quiet');
+  $('choose').classList.add('primary');
+  $('hero-copy').textContent='Choose an on-device folder to map its reported file sizes. Nothing is uploaded or deleted.';
+  document.querySelector('#nav [data-view="mounts"]').hidden=true;
+  $('setting-metric').closest('label').hidden=true;
+}
 const svgNS = 'http://www.w3.org/2000/svg';
 const views = {
   atlas: ['Disk map', ''],
@@ -40,9 +51,11 @@ function chartColor(index){
   return slot===0?palette().accent:paletteFill[slot-1];
 }
 let index = null, demo = false, busy = false, canRescan = false;
-let previous = false, needsPicker = false, scanSaved = true, restoring = native, clearing = false, forgetting = false;
+let previous = false, needsPicker = false, scanSaved = true, restoring = native&&!isAndroid, clearing = false, forgetting = false;
 const scanBlocked=()=>busy||restoring||clearing||forgetting;
-let view = 'atlas', chart = defaults.map, metric = defaults.metric, folder = 0, selected = null;
+const logicalOnly=()=>isAndroid&&!demo;
+const preferredMetric=()=>logicalOnly()?'logical':defaults.metric;
+let view = 'atlas', chart = defaults.map, metric = preferredMetric(), folder = 0, selected = null;
 let ringLevels=5, currentOrbit=null;
 let staged = [], pageSize = 100, query = '', minSize = 0, age = 'all', savedMounts = [];
 let notice = null;
@@ -122,7 +135,7 @@ function changePreferences(patch,reset=false,keepEditor=false){
   if(toneChanged||defaults.texture!==previous.texture)applyAppearance();
   else if(defaults.motion!==previous.motion)updateMotion();
   if(reset||defaults.map!==previous.map)chart=defaults.map;
-  if(reset||defaults.metric!==previous.metric)metric=defaults.metric;
+  if(reset||defaults.metric!==previous.metric)metric=preferredMetric();
   syncSettings(keepEditor);
   if(index&&(reset||toneChanged||defaults.map!==previous.map||defaults.metric!==previous.metric))render();
 }
@@ -180,7 +193,7 @@ function setUpSettings(){
   $('settings-dialog').addEventListener('close',()=>{
     accentPicker.cancel();flushCustomColor();$('settings-open').focus();
   });
-  $('history-settings').hidden=!native;
+  $('history-settings').hidden=!native||isAndroid;
   $('history-clear').addEventListener('click',clearSavedScan);
   syncSettings();applyAppearance();
 }
@@ -224,7 +237,7 @@ function snapshotStatus() {
   const homeCoverage=!mac?'':mac.home_in_scope?' plus your Home':' (Home unavailable)';
   const scope = s.scope==='home'?'Your current macOS Home only':s.scope==='device'
     ? (s.startup_data?'Startup system and Mac Data volume':'Startup root filesystem')+homeCoverage
-    : 'Selected folder and its filesystem';
+    : logicalOnly()?'Selected Android folder':'Selected folder and its filesystem';
   const coverage=scope+' · '+readableCount(s.examined ?? index.nodes.length)+' checked';
   const notesText=notes?' · '+readableCount(notes)+' skipped or unreadable':'';
   const privacy=mac?' · Protected folders left unopened':'';
@@ -237,7 +250,10 @@ function snapshotStatus() {
   const detail=s.completion==='safety_limit'?' Choose a smaller starting folder for full coverage.':'';
   const lead=previous?'Collected '+scanTime(s)+'. Rescan to check what has changed. ':'';
   const notSaved=!previous&&!scanSaved?' This scan could not be saved for reopening.':'';
-  setStatus(previous?'Previous scan · '+heading:heading,lead+coverage+notesText+privacy+'.'+rollupText+detail+notSaved,
+  const provider=logicalOnly()?' Logical sizes only; allocated disk space is unavailable.'+
+    (s.unknown_size?' '+readableCount(s.unknown_size)+' file sizes were not reported.':'')+
+    (s.limited?' The scan reached a preview display or traversal limit.':''):'';
+  setStatus(previous?'Previous scan · '+heading:heading,lead+coverage+notesText+privacy+'.'+rollupText+detail+notSaved+provider,
     previous||s.completion!=='complete'||s.errors||!scanSaved?'warn':'',{warnings:s.warnings?.length>0});
   for(const item of s.warnings??[]){
     $('scan-notes-list').append(el('p','',item.reason+' · '+filePath(index,item.node)));
@@ -249,7 +265,7 @@ function setData(snapshot,{sample=false,restored=false,pickAgain=false,saved=tru
   index=createIndex(snapshot);
   demo=sample; previous=restored; needsPicker=pickAgain; scanSaved=saved;
   canRescan=native&&!sample; folder=0; selected=null; staged=[]; pageSize=100; age='all';
-  view='atlas'; chart=defaults.map; metric=defaults.metric; notice=null;
+  view='atlas'; chart=defaults.map; metric=preferredMetric(); notice=null;
   render(); snapshotStatus(); updateMotion();
 }
 function removePreviousMap() {
@@ -262,12 +278,12 @@ function refreshTop() {
   hero.classList.toggle('has-map',!!index);
   const title=$('hero-title');
   const scanScope=index?.snapshot.scope;
-  title.textContent=restoring?'Loading previous scan…':busy?'Scanning storage…':index?(demo?'Demo disk':scanScope==='device'?'Startup disk':scanScope==='home'?'Home':index.nodes[0].name):'Scan your disk.';
+  title.textContent=restoring?'Loading previous scan…':busy?'Scanning storage…':index?(demo?'Demo disk':scanScope==='device'?'Startup disk':scanScope==='home'?'Home':index.nodes[0].name):(isAndroid?'Scan a folder.':'Scan your disk.');
   title.title=index?.snapshot.root??'';
   $('global-find').disabled=!index;
   const mode=$('mode');
-  mode.childNodes[1].textContent=demo?' Demo data':previous?' Previous scan':native?' Read-only':' Browser preview';
-  $('device').disabled=scanBlocked()||!native;
+  mode.childNodes[1].textContent=demo?' Demo data':previous?' Previous scan':isAndroid?' Android preview':native?' Read-only':' Browser preview';
+  $('device').disabled=isAndroid||scanBlocked()||!native;
   $('device').title=native?(isMac?'Scan the startup disk and eligible Home folders':'Scan the startup root without a folder picker'):'Install the desktop app to scan this device';
   $('home-scan').hidden=!(native&&isMac);
   $('home-scan').disabled=scanBlocked()||!native;
@@ -287,7 +303,9 @@ function refreshTop() {
   if(index) source.title=index.snapshot.root;
   $('scan-source').append(source);
   $('file-foot').textContent=index?(demo?'Sample scan':previous?'Collected '+scanTime(index.snapshot):(readableCount(index.snapshot.examined ?? index.nodes.length)+' entries examined')):'No scan active';
-  if(busy) $('scope-hint').textContent='Reading filesystem metadata only.';
+  if(isAndroid&&!demo) $('scope-hint').textContent=busy?'Reading document metadata only.':
+    'Only the folder you select. No whole-device scan; choose again after reopening.';
+  else if(busy) $('scope-hint').textContent='Reading filesystem metadata only.';
   else if(index) $('scope-hint').textContent=demo?'Sample data, not your files':scanScope==='device'
     ? index.snapshot.mac_privacy?.home_in_scope?'/ + eligible Home folders':index.snapshot.startup_data?'/ and Mac Data':'/ only'
     : scanScope==='home'?'Your Home only · protected locations excluded':index.snapshot.root;
@@ -300,8 +318,9 @@ function renderSummary() {
   if(!index) return;
   const root=index.nodes[0],s=index.snapshot;
   for(const [label,value,foot] of [
-    ['On disk',bytes(root.allocated),'Allocated filesystem blocks'],
-    ['File sizes',bytes(root.logical),'File sizes, without linked aliases'],
+    logicalOnly()?['On disk','Unavailable','Android document providers do not report allocated filesystem blocks']:
+      ['On disk',bytes(root.allocated),'Allocated filesystem blocks'],
+    ['File sizes',bytes(root.logical),logicalOnly()?'Known sizes reported by Android providers':'File sizes, without linked aliases'],
     ['Files',readableCount(s.files),'In the selected scope'],
     ['Folders',readableCount(s.folders),s.unindexed?readableCount(s.unindexed)+' details rolled up':'Including the scan root'],
   ]){
@@ -323,6 +342,7 @@ function selectView(next) {
   render();
 }
 function segment(group, options, picked, onPick) {
+  if(logicalOnly()&&group==='Size measurement')return el('span','', 'Logical sizes');
   const box=el('div','segment');
   box.setAttribute('role','group');
   box.setAttribute('aria-label',group);
@@ -455,7 +475,7 @@ function rows(ids, options={}) {
       filename.append(swatch,labels);
       select.style.setProperty('--row-color',color);
     }else filename.append(icon,labels);
-    const amount=el('span','size',isSkipped?'—':bytes(n[options.forceLogical?'logical':metric]));
+    const amount=el('span','size',isSkipped?'—':n.size_unknown?'Unknown':bytes(n[options.forceLogical?'logical':metric]));
     select.title=path;
     select.append(filename,amount);
     if(options.legend){
@@ -464,7 +484,7 @@ function rows(ids, options={}) {
       select.append(el('span','row-share',isSkipped?'—':detail));
       const bar=el('span','share-track');bar.setAttribute('aria-hidden','true');
       bar.style.width=Math.min(100,pct)+'%';select.append(bar);
-      select.title=path+' · '+bytes(value)+' · '+detail+' of this folder';
+      select.title=n.size_unknown?path+' · size not reported':path+' · '+bytes(value)+' · '+detail+' of this folder';
       for(const [name,active] of [['pointerenter',true],['pointerleave',false],['focus',true],['blur',false]]){
         select.addEventListener(name,()=>options.preview?.(active?{branch:id,name:n.name,value,percentage:pct}:null));
       }
@@ -730,7 +750,9 @@ function renderReview(body){
     return;
   }
   const total=summaryOf(index,staged);
-  body.append(el('p','notice',staged.length+' staged · '+bytes(total.allocated)+' reported on disk · '+bytes(total.logical)+' logical. Not a reclaimable-space estimate.'));
+  body.append(el('p','notice',staged.length+' staged · '+
+    (logicalOnly()?'':bytes(total.allocated)+' reported on disk · ')+bytes(total.logical)+
+    ' logical. Not a reclaimable-space estimate.'));
   if(!staged.length){body.append(empty('Nothing staged','Select an item in a map or list and choose Add to review.'));return;}
   const clear=btn('Clear review list',()=>{staged=[];render();});
   const filters=el('div','filter-line');filters.append(clear);
@@ -753,7 +775,9 @@ function renderSelection(focus=false){
   }
   const item=el('div');
   item.append(el('h3','',n.name),el('p','',filePath(index,selected)));
-  item.append(el('p','',n.kind==='skipped'?'Not scanned':(bytes(n.allocated)+' on disk · '+bytes(n.logical)+' logical'+(n.incomplete?' · incomplete':''))));
+  const size=n.size_unknown?'Size not reported':
+    (logicalOnly()?'':bytes(n.allocated)+' on disk · ')+bytes(n.logical)+' logical';
+  item.append(el('p','',n.kind==='skipped'?'Not scanned':size+(n.incomplete?' · incomplete':'')));
   if(n.hard_link_alias)item.append(el('p','','This path refers to a file counted elsewhere in this scan.'));
   const actions=el('div','selection-actions');
   const current=selected;
@@ -779,7 +803,7 @@ function renderSelection(focus=false){
 
 let mountListError = null;
 async function refreshMounts(){
-  if(!native)return;
+  if(!native||isAndroid)return;
   try{
     savedMounts=await invoke('list_mounts');
     mountListError=null;
@@ -946,5 +970,5 @@ if(!native){
   else render();
 }else{
   render();
-  void restorePrevious();
+  if(!isAndroid)void restorePrevious();
 }

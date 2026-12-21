@@ -1,7 +1,5 @@
 // Strict metadata for release CI. Does not fetch, publish or install anything.
-import { createHash } from 'node:crypto';
-import { appendFileSync, constants, readFileSync } from 'node:fs';
-import { open } from 'node:fs/promises';
+import { appendFileSync, readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
 export const ARCHIVE = 'Disk-Atlas-macos-arm64.zip';
@@ -42,55 +40,6 @@ export function publishedArchive(release, tag) {
   return { sha256: item.digest.slice(7), size: item.size, immutability };
 }
 
-// Use only for a reviewed cask PR, not an automatic source-to-tap fallback.
-// The expected digest comes from the exact successful build before publication.
-export function buildChecksum(contents) {
-  const sha = contents.slice(0, 64);
-  if (!isDigest(sha) || contents !== sha + '  ' + ARCHIVE + '\n') {
-    throw new Error('Expected one archive checksum from the original successful build.');
-  }
-  return sha;
-}
-export async function manualCask(tag, release, expected, zip) {
-  const asset = publishedArchive(release, tag);
-  if (!isDigest(expected) || asset.sha256 !== expected) {
-    throw new Error('The published digest does not match the independent build checksum.');
-  }
-  const file = await open(zip, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-  try {
-    const metadata = await file.stat();
-    if (!metadata.isFile() || metadata.size !== asset.size) throw new Error('Downloaded archive has an unexpected size or file type.');
-    const hash = createHash('sha256');
-    let bytes = 0;
-    for await (const chunk of file.createReadStream({autoClose:false})) {
-      bytes += chunk.length;
-      if (bytes > asset.size) throw new Error('Downloaded archive changed while checking it.');
-      hash.update(chunk);
-    }
-    if (bytes !== asset.size || hash.digest('hex') !== expected) {
-      throw new Error('Downloaded archive bytes do not match the original build checksum.');
-    }
-  } finally {
-    await file.close();
-  }
-  return [
-    'cask "disk-atlas" do',
-    '  version "' + versionFor(tag) + '"',
-    '  sha256 "' + expected + '"',
-    '',
-    '  url "https://github.com/VariableThe/disk-atlas/releases/download/v#{version}/Disk-Atlas-macos-arm64.zip"',
-    '  name "Disk Atlas"',
-    '  desc "Read-only disk usage explorer"',
-    '  homepage "https://github.com/VariableThe/disk-atlas"',
-    '',
-    '  depends_on macos: :sequoia',
-    '  depends_on arch: :arm64',
-    '',
-    '  app "Disk Atlas.app"',
-    'end',
-    '',
-  ].join('\n');
-}
 export function releaseDue(tag, publishedTags) {
   const target = versionFor(tag).split('.').map(Number);
   return !publishedTags.some(prior => {
@@ -121,8 +70,6 @@ async function cli([command, tag, a, b, c]) {
     }
     case 'verify':
       console.log(JSON.stringify(publishedArchive(JSON.parse(readFileSync(a, 'utf8')), tag))); break;
-    case 'manual-cask':
-      process.stdout.write(await manualCask(tag, JSON.parse(readFileSync(a, 'utf8')), buildChecksum(readFileSync(b, 'utf8')), c)); break;
     case 'due':
       console.log(releaseDue(tag, readFileSync(a, 'utf8').split('\n'))); break;
     default: throw new Error('Unknown release operation.');

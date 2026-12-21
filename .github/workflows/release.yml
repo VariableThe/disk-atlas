@@ -183,7 +183,7 @@ jobs:
             if [[ "$SIGNING_MODE" == notarized ]]; then
               echo 'Developer ID signed, notarized and stapled.' >> "$RUNNER_TEMP/release-notes.md"
             else
-              echo 'Ad hoc signed, not notarized. macOS may block the app from opening on a clean Mac. Homebrew installation does not change Gatekeeper or prove the app can launch.' >> "$RUNNER_TEMP/release-notes.md"
+              echo 'Ad hoc signed, not notarized. macOS may block the app from opening on a clean Mac. The Homebrew cask clears the quarantine flag after install; CI does not launch the app.' >> "$RUNNER_TEMP/release-notes.md"
             fi
             assert_main
             # No asset overwrite. An interrupted upload can leave a draft;
@@ -198,6 +198,3 @@ jobs:
           immutability="$(jq -er '.immutability' <<< "$verified")"
           test "$public" = "$local_sha"
           printf 'Verified release %s, SHA-256 %s. GitHub immutability: %s.\n' "$tag" "$public" "$immutability" >> "$GITHUB_STEP_SUMMARY"
-          if [[ "$immutability" != immutable ]]; then
-            echo 'Unattended Homebrew updates require an immutable release. The first cask can be reviewed manually against this exact build.' >> "$GITHUB_STEP_SUMMARY"
-          fi

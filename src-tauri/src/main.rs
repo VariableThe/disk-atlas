@@ -74,6 +74,7 @@ enum Job {
     Choosing,
     Running { progress: Arc<AtomicUsize>, cancel: Arc<AtomicBool> },
     Saving,
+    ForgettingMount,
     Ready { snapshot: Snapshot, saved: bool },
     Stopped(Completion),
     PickerClosed,
@@ -82,7 +83,7 @@ enum Job {
 
 impl Job {
     fn active(&self) -> bool {
-        matches!(self, Self::Choosing | Self::Running { .. } | Self::Saving)
+        matches!(self, Self::Choosing | Self::Running { .. } | Self::Saving | Self::ForgettingMount)
     }
 }
 
@@ -112,7 +113,7 @@ fn launch(
     let cancel = Arc::new(AtomicBool::new(false));
     {
         let mut state = mgr.lock().map_err(|_| "Scan state unavailable")?;
-        if matches!(state.job, Job::Running { .. } | Job::Saving)
+        if matches!(state.job, Job::Running { .. } | Job::Saving | Job::ForgettingMount)
             || (matches!(state.job, Job::Choosing) != from_picker)
         {
             return Err("Another scan or folder picker is already active.".into());
@@ -238,21 +239,40 @@ fn list_mounts(manager: State<'_, JobManager>) -> Result<Vec<MountView>, String>
         .map(|m| MountView { id: m.id, label: m.label().to_owned() }).collect())
 }
 
+#[derive(Serialize)]
+struct ForgetOutcome {
+    rescan_cleared: bool,
+    history_clear_failed: bool,
+}
+
 #[tauri::command]
-fn forget_mount(manager: State<'_, JobManager>, id: usize) -> Result<bool, String> {
-    let mut state = manager.inner().0.lock().map_err(|_| "Scan state unavailable")?;
-    if state.job.active() {
-        return Err("Wait for the active scan before forgetting a mount.".into());
-    }
-    let forgotten = state.mounts.as_mut().ok_or(UNAVAILABLE)?.forget(id)?;
-    let cleared = state.last_root.as_ref().and_then(SelectedRoot::folder_path) == Some(forgotten.path());
-    if cleared { state.last_root = None; }
-    // Once forgotten, a share cannot be restored even if physical cache removal
-    // fails: restore_last_scan requires the matching bookmark to still exist.
-    if let Some(history) = &state.history {
-        let _ = history.clear_mount(forgotten.path());
-    }
-    Ok(cleared)
+async fn forget_mount(manager: State<'_, JobManager>, id: usize) -> Result<ForgetOutcome, String> {
+    let mgr = manager.inner().0.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let (forgotten, cleared, prior_job, cleanup) = {
+            let mut state = mgr.lock().map_err(|_| "Scan state unavailable")?;
+            if state.job.active() {
+                return Err("Wait for the active scan or mount update before forgetting a mount.");
+            }
+            // Reserve the exact cache file without decoding it. Busy cache
+            // storage is a separate outcome and doesn't block forgetting.
+            let cleanup = state.history.as_ref().map_or(Ok(None), History::prepare_mount_cleanup);
+            let forgotten = state.mounts.as_mut().ok_or(UNAVAILABLE)?.forget(id)?;
+            let cleared = state.last_root.as_ref().and_then(SelectedRoot::folder_path) == Some(forgotten.path());
+            if cleared { state.last_root = None; }
+            let prior_job = std::mem::replace(&mut state.job, Job::ForgettingMount);
+            (forgotten, cleared, prior_job, cleanup)
+        };
+        // Decoding the bounded cache may take a while. Keep the writer
+        // reservation, but release the JobManager lock before parsing.
+        let history_clear_failed = cleanup.and_then(|reservation| {
+            reservation.map_or(Ok(()), |file| file.remove_if_for(forgotten.path()))
+        }).is_err();
+        if let Ok(mut state) = mgr.lock() {
+            state.job = prior_job;
+        }
+        Ok(ForgetOutcome { rescan_cleared: cleared, history_clear_failed })
+    }).await.map_err(|_| "Could not finish forgetting the mount.".to_owned())?.map_err(str::to_owned)
 }
 
 #[derive(Serialize)]
@@ -322,6 +342,7 @@ fn scan_status(manager: State<'_, JobManager>) -> Result<Status, String> {
     match &state.job {
         Job::Choosing => return Ok(Status::Choosing),
         Job::Saving => return Ok(Status::Saving),
+        Job::ForgettingMount => return Ok(Status::Idle),
         Job::Running { progress, cancel } => return Ok(Status::Running {
             visited: progress.load(Relaxed), cancelling: cancel.load(Relaxed),
         }),

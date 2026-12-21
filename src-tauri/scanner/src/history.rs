@@ -43,6 +43,15 @@ struct Save<'a> {
 #[derive(Clone)]
 pub struct History(PathBuf);
 
+/// Reserve the cache before forgetting a bookmark, but don't decode it under
+/// the desktop job lock. Holding the file and directory reservation means
+/// a newer snapshot cannot be overwritten or mistaken for this one.
+pub struct MountCleanup {
+    directory: File,
+    file: File,
+    path: PathBuf,
+}
+
 fn invalid() -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, "Invalid saved Disk Atlas scan")
 }
@@ -159,8 +168,7 @@ impl History {
         Ok(Some(file))
     }
 
-    fn read(&self) -> io::Result<Option<SavedScan>> {
-        let Some(file) = self.file()? else { return Ok(None) };
+    fn decode(file: File) -> io::Result<SavedScan> {
         if file.metadata()?.len() > MAX_BYTES {
             return Err(invalid());
         }
@@ -168,14 +176,14 @@ impl History {
         if saved.version != VERSION || !valid(saved.source, &saved.snapshot) {
             return Err(invalid());
         }
-        Ok(Some(saved))
+        Ok(saved)
     }
 
     pub fn load(&self) -> io::Result<Option<SavedScan>> {
         if self.directory(false)?.is_none() {
             return Ok(None);
         }
-        self.read()
+        self.file()?.map(Self::decode).transpose()
     }
 
     /// Incomplete attempts and write errors cannot replace the previous file.
@@ -212,14 +220,20 @@ impl History {
         Ok(())
     }
 
-    pub fn clear_mount(&self, mount: &Path) -> io::Result<()> {
-        let Some(directory) = self.directory(false)? else { return Ok(()) };
+    pub fn prepare_mount_cleanup(&self) -> io::Result<Option<MountCleanup>> {
+        let Some(directory) = self.directory(false)? else { return Ok(None) };
         directory.try_lock().map_err(io::Error::other)?;
-        if self.read()?.is_some_and(|saved| {
-            saved.source == Source::Mount && Path::new(&saved.snapshot.root) == mount
-        }) {
-            fs::remove_file(self.0.join(FILE_NAME))?;
-            let _ = directory.sync_all();
+        let Some(file) = self.file()? else { return Ok(None) };
+        Ok(Some(MountCleanup { directory, file, path: self.0.join(FILE_NAME) }))
+    }
+}
+
+impl MountCleanup {
+    pub fn remove_if_for(self, mount: &Path) -> io::Result<()> {
+        let saved = History::decode(self.file)?;
+        if saved.source == Source::Mount && Path::new(&saved.snapshot.root) == mount {
+            fs::remove_file(&self.path)?;
+            let _ = self.directory.sync_all();
         }
         Ok(())
     }
@@ -340,9 +354,30 @@ mod tests {
         let history = History::new(&temp.path().join("config")).unwrap();
         history.save(Source::Mount, &snapshot).unwrap();
         fs::rename(&source, temp.path().join("offline")).unwrap();
-        history.clear_mount(Path::new("/a-different-share")).unwrap();
+        let cleanup = history.prepare_mount_cleanup().unwrap().unwrap();
+        assert!(history.save(Source::Mount, &snapshot).is_err(), "a newer snapshot cannot race cleanup");
+        assert!(history.prepare_mount_cleanup().is_err(), "a second cleanup cannot race the first");
+        cleanup.remove_if_for(Path::new("/a-different-share")).unwrap();
         assert!(history.load().unwrap().is_some());
-        history.clear_mount(Path::new(&snapshot.root)).unwrap();
+        let cleanup = history.prepare_mount_cleanup().unwrap().unwrap();
+        cleanup.remove_if_for(Path::new(&snapshot.root)).unwrap();
+        assert!(history.load().unwrap().is_none());
+    }
+
+    #[test]
+    fn reports_corrupt_mount_cleanup_and_allows_explicit_clear() {
+        let temp = tempfile::tempdir().unwrap();
+        let source = temp.path().join("mounted-share");
+        fs::create_dir(&source).unwrap();
+        let snapshot = scan_fixture(&source);
+        let history = History::new(&temp.path().join("config")).unwrap();
+        history.save(Source::Mount, &snapshot).unwrap();
+        let path = history.0.join(FILE_NAME);
+        fs::write(&path, b"invalid private snapshot").unwrap();
+        let cleanup = history.prepare_mount_cleanup().unwrap().unwrap();
+        assert!(cleanup.remove_if_for(Path::new(&snapshot.root)).is_err());
+        assert_eq!(fs::read(path).unwrap(), b"invalid private snapshot");
+        history.clear().unwrap();
         assert!(history.load().unwrap().is_none());
     }
 }

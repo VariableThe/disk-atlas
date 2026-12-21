@@ -39,8 +39,8 @@ function chartColor(index){
   return slot===0?palette().accent:paletteFill[slot-1];
 }
 let index = null, demo = false, busy = false, canRescan = false;
-let previous = false, needsPicker = false, scanSaved = true, restoring = native, clearing = false;
-const scanBlocked=()=>busy||restoring||clearing;
+let previous = false, needsPicker = false, scanSaved = true, restoring = native, clearing = false, forgetting = false;
+const scanBlocked=()=>busy||restoring||clearing||forgetting;
 let view = 'atlas', chart = defaults.map, metric = defaults.metric, folder = 0, selected = null;
 let ringLevels=5;
 let staged = [], pageSize = 100, query = '', minSize = 0, age = 'all', savedMounts = [];
@@ -776,22 +776,27 @@ function renderMounts(body){
     scan.style.maxWidth='100%';scan.style.overflow='hidden';scan.style.textOverflow='ellipsis';
     scan.title=mount.label;
     const remove=btn('Forget',async()=>{
-      remove.disabled=true;
+      if(scanBlocked())return;
+      forgetting=true;remove.disabled=true;refreshTop();
       try{
-        const cleared=await invoke('forget_mount',{id:mount.id});
+        const outcome=await invoke('forget_mount',{id:mount.id});
         notice=null;
-        if(cleared){canRescan=false;removePreviousMap();}
+        if(outcome.rescan_cleared){canRescan=false;removePreviousMap();}
+        if(outcome.history_clear_failed){
+          notice={title:'Bookmark removed',description:'Disk Atlas could not confirm removal of the saved scan. Try Settings → Clear saved scan.'};
+        }
         snapshotStatus();await refreshMounts();
       }catch(error){
-        remove.disabled=false;
         notice={title:'Could not forget mount',description:String(error)};snapshotStatus();
+      }finally{
+        forgetting=false;refreshTop();if(view==='mounts')render();
       }
     });
     remove.setAttribute('aria-label','Forget '+mount.label);
     scan.disabled=scanBlocked();remove.disabled=scanBlocked();
     row.append(scan,remove);body.append(row);
   }
-  body.append(el('p','notice','Remounted a share? Use Add mounted folder to confirm the same folder again. Forget removes its bookmark and saved scan, if any.'));
+  body.append(el('p','notice','Remounted a share? Use Add mounted folder to confirm the same folder again. Forget removes the bookmark and tries to clear its saved scan.'));
 }
 
 async function start(command, args={}){

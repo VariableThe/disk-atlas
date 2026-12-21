@@ -431,7 +431,7 @@ try{
   const mounts=await browser.newPage({viewport:{width:780,height:760},reducedMotion:'reduce'});
   const requests=[];
   const savedFolders=[];
-  let broken=false,denied=false,phase='idle';
+  let broken=false,denied=false,failedHistory=false,phase='idle';
   await mounts.exposeFunction('invokeFixture',async(command,args)=>{
     requests.push({command,args});
     switch(command){
@@ -452,7 +452,8 @@ try{
       case 'forget_mount':
         assert.deepEqual(args,{id:42});
         if(denied)throw new Error('Could not update saved mounts');
-        savedFolders.splice(0);return true;
+        savedFolders.splice(0);
+        return {rescan_cleared:true,history_clear_failed:failedHistory};
       default:throw new Error('Unexpected bookmark IPC: '+command);
     }
   });
@@ -482,8 +483,10 @@ try{
   denied=true;await forget.click();
   await mounts.getByText('Could not forget mount',{exact:true}).waitFor();
   assert.equal(await scanShare.count(),1);
-  denied=false;await forget.click();
+  denied=false;failedHistory=true;await forget.click();
   await mounts.getByText('No mounts added',{exact:true}).waitFor();
+  await mounts.getByText('Bookmark removed',{exact:true}).waitFor();
+  await mounts.getByText(/could not confirm removal of the saved scan/).waitFor();
   assert.equal(await mounts.locator('#rescan').isVisible(),false);
   await mounts.reload();await showMounts();
   await mounts.getByText('No mounts added',{exact:true}).waitFor();

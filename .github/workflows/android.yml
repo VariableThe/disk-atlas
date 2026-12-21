@@ -1,5 +1,7 @@
 name: Disk Atlas Android checks
 on:
+  push:
+    branches: ['ci/capture-atlas-3d32ba4f']
   pull_request:
     paths:
       - 'android/**'
@@ -10,6 +12,12 @@ permissions:
   contents: read
 jobs:
   preview:
+    if: >-
+      github.event_name != 'push' ||
+      (github.repository == 'VariableThe/disk-atlas' &&
+       github.ref == 'refs/heads/ci/capture-atlas-3d32ba4f' &&
+       github.event.before == '3d32ba4fa20073d4a3ce22b4ccb5cd4578b5f42d' &&
+       github.run_attempt == '1')
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     defaults:
@@ -19,6 +27,10 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
+          ref: ${{ github.event_name == 'push' && '3d32ba4fa20073d4a3ce22b4ccb5cd4578b5f42d' || github.sha }}
+      - name: Confirm exact approved source
+        if: github.event_name == 'push'
+        run: test "$(git rev-parse HEAD)" = '3d32ba4fa20073d4a3ce22b4ccb5cd4578b5f42d'
       - name: Build, test and inspect the local-only Android APK
         run: |
           export JAVA_HOME="$JAVA_HOME_17_X64"
@@ -40,6 +52,9 @@ jobs:
             exit 1
           fi
           "$tools/apksigner" verify --verbose "$apk"
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            sha256sum -- "$apk" > "$RUNNER_TEMP/atlas-android-tested-apk.sha256"
+          fi
       - name: Open the packaged local WebView and system-picker flow on Android 35
         run: |
           export JAVA_HOME="$JAVA_HOME_17_X64"
@@ -62,3 +77,61 @@ jobs:
           # The opted-in instrumentation owns its MediaStore fixture in this fresh AVD.
           ./gradlew --no-daemon --console=plain :app:connectedDebugAndroidTest \
             -Pandroid.testInstrumentationRunnerArguments.atlasProviderFixture=true
+
+      - name: Stage only the tested Android debug package
+        if: github.event_name == 'push'
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from collections import Counter
+          from pathlib import Path
+          from xml.etree import ElementTree as ET
+
+          root = Path("app/build/outputs/androidTest-results/connected")
+          class_name = "com.variablethe.diskatlas.AtlasPreviewTest"
+          expected = Counter({
+              (class_name, "sharedWebViewLaunchesScopedSystemFolderPicker"): 1,
+              (class_name, "systemProviderScansAndRescansOnlySelectedFolder"): 1,
+          })
+          observed = Counter()
+          for report in sorted(root.rglob("TEST-*.xml")):
+              for case in ET.parse(report).iter("testcase"):
+                  key = (case.get("classname"), case.get("name"))
+                  if any(case.find(tag) is not None for tag in ("skipped", "failure", "error")):
+                      raise SystemExit(f"Android acceptance case did not pass: {key}")
+                  observed[key] += 1
+          if observed != expected:
+              raise SystemExit(f"Expected both Android acceptance cases exactly once; got {observed}")
+          PY
+          sha256sum --check "$RUNNER_TEMP/atlas-android-tested-apk.sha256"
+          apk='app/build/outputs/apk/debug/app-debug.apk'
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          "$tools/aapt" dump badging "$apk" | grep -F "package: name='com.variablethe.diskatlas.androidpreview' versionCode='1' versionName='0.4.5-android-preview'"
+          output="$("$tools/apksigner" verify --verbose --print-certs "$apk")"
+          grep -Fx 'Verified using v2 scheme (APK Signature Scheme v2): true' <<< "$output"
+          grep -Fx 'Number of signers: 1' <<< "$output"
+          signer="$(awk '/^Signer #1 certificate SHA-256 digest: / { print $NF }' <<< "$output")"
+          [[ "$signer" =~ ^[[:xdigit:]]{64}$ ]]
+          out="$RUNNER_TEMP/atlas-capture-android"
+          mkdir "$out"
+          name='Disk-Atlas-0.4.5-android-preview-debug-3d32ba4fa200.apk'
+          install -m 0644 -- "$apk" "$out/$name"
+          cmp -- "$apk" "$out/$name"
+          {
+            printf 'repository=%s\nsource_commit=%s\nworkflow_commit=%s\nrun=%s\nrun_attempt=%s\n' \
+              "$GITHUB_REPOSITORY" "$(git rev-parse HEAD)" "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+            printf '%s\n' 'platform=Android 15 (API 35) x86_64 emulator tested' 'package=Local-only debug preview, not a release or durable upgrade identity' 'application_id=com.variablethe.diskatlas.androidpreview' 'checks=lint, unit tests, no unexpected permissions, both actual picker/provider acceptance tests'
+            printf 'apk_signer_sha256=%s\n' "$signer"
+          } > "$out/BUILD.txt"
+          (cd "$out"; sha256sum -- "$name" BUILD.txt > SHA256SUMS; sha256sum --check SHA256SUMS)
+      - name: Retain the tested Android debug package
+        if: github.event_name == 'push'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Disk-Atlas-android-debug-preview-3d32ba4fa200
+          path: |
+            ${{ runner.temp }}/atlas-capture-android/Disk-Atlas-0.4.5-android-preview-debug-3d32ba4fa200.apk
+            ${{ runner.temp }}/atlas-capture-android/BUILD.txt
+            ${{ runner.temp }}/atlas-capture-android/SHA256SUMS
+          retention-days: 3
+          if-no-files-found: error

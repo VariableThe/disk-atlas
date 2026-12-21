@@ -12,18 +12,30 @@ name: Verify Disk Atlas Linux package
       - 'tests/linux-package-fixture.sh'
       - 'package.json'
   workflow_dispatch:
+  push:
+    branches: ['ci/capture-atlas-3d32ba4f']
 
 permissions:
   contents: read
 
 jobs:
   deb-amd64:
+    if: >-
+      github.event_name != 'push' ||
+      (github.repository == 'VariableThe/disk-atlas' &&
+       github.ref == 'refs/heads/ci/capture-atlas-3d32ba4f' &&
+       github.event.before == '3d32ba4fa20073d4a3ce22b4ccb5cd4578b5f42d' &&
+       github.run_attempt == '1')
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
+          ref: ${{ github.event_name == 'push' && '3d32ba4fa20073d4a3ce22b4ccb5cd4578b5f42d' || github.sha }}
+      - name: Confirm exact approved source
+        if: github.event_name == 'push'
+        run: test "$(git rev-parse HEAD)" = '3d32ba4fa20073d4a3ce22b4ccb5cd4578b5f42d'
       - name: Install Linux build and isolated launch prerequisites
         run: |
           sudo apt-get update
@@ -51,3 +63,34 @@ jobs:
           printf 'Verified amd64 Debian package from commit %s.\n\n' "$(git rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
           printf 'Package SHA-256: ' >> "$GITHUB_STEP_SUMMARY"
           cat "$RUNNER_TEMP/disk-atlas-linux-SHA256SUMS" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Stage only the verified Linux test package
+        if: github.event_name == 'push'
+        run: |
+          set -euo pipefail
+          bundle="$RUNNER_TEMP/disk-atlas-linux-target/x86_64-unknown-linux-gnu/release/bundle/deb"
+          mapfile -d '' -t files < <(find "$bundle" -maxdepth 1 -type f -name '*.deb' -print0)
+          test "${#files[@]}" = 1
+          (cd "$bundle"; sha256sum --check "$RUNNER_TEMP/disk-atlas-linux-SHA256SUMS")
+          out="$RUNNER_TEMP/atlas-capture-linux"
+          mkdir "$out"
+          name='Disk-Atlas-0.4.5-linux-amd64-3d32ba4fa200.deb'
+          install -m 0644 -- "${files[0]}" "$out/$name"
+          cmp -- "${files[0]}" "$out/$name"
+          {
+            printf 'repository=%s\nsource_commit=%s\nworkflow_commit=%s\nrun=%s\nrun_attempt=%s\n' \
+              "$GITHUB_REPOSITORY" "$(git rev-parse HEAD)" "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+            printf '%s\n' 'platform=Ubuntu 24.04 amd64' 'package=Debian test build' 'checks=locked app build, package identity, extracted app launch'
+          } > "$out/BUILD.txt"
+          (cd "$out"; sha256sum -- "$name" BUILD.txt > SHA256SUMS; sha256sum --check SHA256SUMS)
+      - name: Retain the verified Linux test package
+        if: github.event_name == 'push'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Disk-Atlas-linux-amd64-test-3d32ba4fa200
+          path: |
+            ${{ runner.temp }}/atlas-capture-linux/Disk-Atlas-0.4.5-linux-amd64-3d32ba4fa200.deb
+            ${{ runner.temp }}/atlas-capture-linux/BUILD.txt
+            ${{ runner.temp }}/atlas-capture-linux/SHA256SUMS
+          retention-days: 3
+          if-no-files-found: error

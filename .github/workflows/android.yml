@@ -58,4 +58,10 @@ jobs:
             tail -40 "$emulator_log"
             exit 1
           fi
-          ./gradlew --no-daemon --console=plain :app:connectedDebugAndroidTest
+          adb shell input keyevent 82
+          # A fresh AVD, an explicit fixture, and real DocumentsUI consent.
+          adb shell 'set -e; base=/sdcard/Documents/DiskAtlasFixture;
+            mkdir -p "$base/Nested"; printf 12345 > "$base/five.txt";
+            printf ABCDEFGHIJK > "$base/Nested/eleven.txt"; : > "$base/zero.txt"'
+          ./gradlew --no-daemon --console=plain :app:connectedDebugAndroidTest \
+            -Pandroid.testInstrumentationRunnerArguments.atlasProviderFixture=true

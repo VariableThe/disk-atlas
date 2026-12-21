@@ -727,6 +727,54 @@ try{
   assert(await mac.getByRole('button',{name:'Settings',exact:true}).isVisible());
   assert(await mac.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
   assert.equal(await native.locator('[data-tauri-drag-region]').count(),await native.evaluate(()=>/Mac/.test(navigator.platform||navigator.userAgent)?2:0));
+  const android=await browser.newPage({viewport:{width:860,height:810},reducedMotion:'reduce'});
+  await android.addInitScript(()=>{
+    const entry=(name,parent,kind,logical,size_unknown=false)=>({
+      name,parent,kind,logical,allocated:null,modified:null,hard_link_alias:false,incomplete:size_unknown,size_unknown,
+    });
+    const nodes=[
+      {...entry('Android fixture',null,'folder',16),incomplete:true},
+      entry('known.bin',0,'file',16),
+      entry('empty.bin',0,'file',0),
+      entry('unreported.bin',0,'file',0,true),
+    ];
+    const snapshot={root:'Android fixture',scope:'folder',completion:'partial',generated:1,examined:4,
+      errors:0,skipped:0,files:3,folders:1,unindexed:0,unknown_size:1,logical_only:true,warnings:[]};
+    let chosen=false;
+    window.diskAtlasAndroid={
+      postMessage(raw){
+        const {id,method}=JSON.parse(raw);
+        let result=null;
+        if(method==='choose_folder')chosen=true;
+        if(method==='scan_status')result=chosen?{phase:'ready',snapshot,count:nodes.length,revision:1}:{phase:'idle'};
+        if(method==='scan_page')result={nodes};
+        queueMicrotask(()=>this.onmessage({data:JSON.stringify({id,result})}));
+      },
+    };
+  });
+  await android.goto(origin);
+  await android.getByRole('button',{name:'Choose folder',exact:true}).click();
+  await android.getByRole('heading',{name:'Android fixture',exact:true}).waitFor();
+  await android.getByText('Partial scan',{exact:true}).waitFor();
+  assert.match(await android.locator('#summary').innerText(),/16 B/);
+  assert.match(await android.locator('#status-description').innerText(),/file sizes were not reported/);
+  await android.getByText('Known share',{exact:true}).waitFor();
+  const unknown=android.locator('.row.with-share').filter({hasText:'unreported.bin'});
+  assert.equal(await unknown.locator('.size').innerText(),'Unknown');
+  assert.equal(await unknown.locator('.row-share').innerText(),'—');
+  assert.equal(await unknown.locator('.share-track').count(),0);
+  await unknown.hover();
+  assert.equal(await android.locator('.orbit-readout span').innerText(),'Size not reported · share unavailable');
+  assert.equal(await android.locator('.orbit-svg.has-preview').count(),0);
+  await unknown.focus();
+  assert.equal(await android.locator('.orbit-readout span').innerText(),'Size not reported · share unavailable');
+  const zero=android.locator('.row.with-share').filter({hasText:'empty.bin'});
+  assert.equal(await zero.locator('.size').innerText(),'0 B');
+  assert.equal(await zero.locator('.row-share').innerText(),'0.0%');
+  await zero.focus();
+  assert.equal(await android.locator('.orbit-readout span').innerText(),'0 B / 0.0%');
+  await android.close();
+  console.log('Chromium passed Android metadata fixture: unknown bytes and share, no bogus Rings preview, true zero preserved.');
   console.log('Chromium passed: shared viewport dither, loaded local variable font, motion toggles, local settings and custom color, five-level labeled rings, depth, keyboard and directional transitions, all views, global folder/file search, inspector, small window, reduced motion, no external requests and mock native scan/cancel/mount, saved scan relaunch, and Mac Home drill, separate scan and rescan.');
 } finally {
   await browser?.close();

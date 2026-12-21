@@ -26,6 +26,14 @@ With Node.js 22+ installed, run `npm run preview` and open the printed localhost
 
 No additional npm packages or credentials are needed for the included UI. The requested React Bits Pro Dither Wave is **not bundled**. See [the design notes](docs/design.md) for the licensed switch-in path. No Windows build is maintained.
 
+## Android folder preview
+
+The Android preview shares the maps and appearance of the desktop app, but it only scans a folder you grant through Android’s system picker. Choose a subfolder under local storage (for example, a folder in Documents or Pictures). It does not accept a whole storage volume, Android app-data areas, or cloud document providers. The preview requests no storage or network permission.
+
+Android shows logical file sizes reported by the provider. It cannot see allocated blocks, protected app data, or whole-device usage. Unknown sizes and incomplete scans are reported, not inferred to be zero. You can rescan the same folder while the app is open; the grant and map are not stored for reopening. Desktop last-scan restoration and Tailscale bookmarks are unchanged.
+
+Build this separate preview from source with Java 17, Android SDK 35, and an Android 8+ device or emulator with an updated System WebView. From the repository root: `cd android && ./gradlew :app:assembleDebug`. This is a debug test package, not a published Android release or a Windows port. See [Android’s Storage Access Framework](https://developer.android.com/training/data-storage/shared/documents-files) for the system picker’s boundaries.
+
 ## Tailscale-mounted shares
 
 Mount your authorized share in Finder or your Linux file manager first. In **Tailscale mounts → Add mounted folder**, choose the folder on the share, not its parent. After the scan, Disk Atlas remembers it on this computer until you choose **Forget**. To scan once without saving a bookmark, use **Choose folder** instead.

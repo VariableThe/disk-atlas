@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Open a Rings folder by expanding the selected wedge into its child rings, with instant navigation when motion is off.
 - Restore the last successful disk map on relaunch without rescanning. The prior result is time-stamped, local, and removable from Settings; cancelled or failed scans leave it intact.
 
 ## 0.4.5

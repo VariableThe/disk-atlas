@@ -148,7 +148,10 @@ main{min-width:0;padding:9px clamp(17px,2.2vw,38px) 0 12px}
 .orbit-arc-name{font-family:var(--text);font-weight:530;letter-spacing:.008em;text-anchor:middle;pointer-events:none}
 .orbit-outline{fill:none;stroke:#6f85ab;stroke-width:.64;opacity:.39}
 .orbit-dashed{stroke-dasharray:1 4;opacity:.22}
-body:not([data-still]) .orbit-frame[data-depth-change] .orbit-svg{animation:orbit-resolve 230ms cubic-bezier(.2,.7,.25,1) both}
+.orbit-morph-ghost{pointer-events:none}
+.orbit-morph-ghost path{stroke:#080b10;stroke-width:.53;stroke-linejoin:round}
+.orbit-frame[data-orbit-morph] .orbit-arc-name{opacity:var(--orbit-morph-labels,0)}
+body:not([data-still]) .orbit-frame[data-depth-change]:not([data-orbit-morph]) .orbit-svg{animation:orbit-resolve 230ms cubic-bezier(.2,.7,.25,1) both}
 body:not([data-still]) .orbit-frame[data-depth-change] .orbit-dashed{transform-box:fill-box;transform-origin:center;animation-duration:310ms;animation-timing-function:cubic-bezier(.16,.78,.24,1);animation-fill-mode:both}
 body:not([data-still]) .orbit-frame[data-depth-change=down] .orbit-dashed{animation-name:orbit-guide-in}
 body:not([data-still]) .orbit-frame[data-depth-change=up] .orbit-dashed{animation-name:orbit-guide-out}

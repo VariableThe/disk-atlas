@@ -3,7 +3,8 @@ import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
 import { DEFAULT_PREFS, PALETTES, PREF_KEY, paletteFor, readPreferences, savePreferences, validatePreferences } from '../frontend/preferences.mjs';
 import { contrastInk, contrastRatio, hexToRgb, hsvToRgb, hueAt, inputNumber, normalizeHex, rgbToHex, rgbToHsv } from '../frontend/color.mjs';
-import { orbitDemo, orbitLayout, orbitScene, sectorPath, PLATE } from '../frontend/orbit.mjs';
+import { orbitDemo, orbitLayout, orbitScene, sectorPath, PLATE, ORBIT_START } from '../frontend/orbit.mjs';
+import { orbitMorphFrame, orbitFanSector } from '../frontend/orbit-morph.mjs';
 import { waveGrid, quietWaveMask, releaseQuietMask, wavePixels, rasterizeWave, WAVE_SUBPIXELS } from '../frontend/wave.mjs';
 import {
   bytes, KiB, MiB, GiB, day, createIndex, filePath, branch, stageReview,
@@ -319,4 +320,46 @@ test('treemap uses valid, disjoint rectangles and preserves area', () => {
   });
   assert(Math.abs(area-450_000)<1e-6);
   assert.deepEqual(squarify([],900,500),[]);
+});
+
+test('the opened wedge stays anchored first, then fans into proportional child sectors',()=>{
+  const index=createIndex(orbitDemo());
+  const outer=orbitLayout(index,0,'logical',5);
+  const anchor=outer.sectors.find(s=>s.name==='Composites');
+  assert(anchor&&anchor.depth>0);
+  const children=orbitLayout(index,anchor.id,'logical',5).sectors.filter(s=>s.depth===0);
+  assert(children.length>2);
+  const start=orbitMorphFrame(anchor,children[0],0);
+  assert(Math.abs(start.band.first-anchor.first)<1e-12);
+  assert(Math.abs(start.band.last-anchor.last)<1e-12);
+  assert.equal(start.band.inner,anchor.inner);
+  assert.equal(start.band.outer,anchor.outer);
+  assert.equal(start.children,0);
+  assert.equal(start.anchor,1);
+  assert.equal(start.deeper,0);
+  assert.equal(start.labels,0);
+  const midway=orbitMorphFrame(anchor,children[0],.50);
+  const middleWidth=midway.band.last-midway.band.first;
+  assert(middleWidth>anchor.last-anchor.first&&middleWidth<2*Math.PI);
+  assert(midway.anchor>0&&midway.children>0&&midway.labels===0);
+  const growing=children.map(s=>orbitFanSector(s,midway.band));
+  assert.equal(growing[0].first,midway.band.first);
+  for(const [i,sector] of growing.entries()){
+    const original=children[i];
+    assert(Math.abs((sector.last-sector.first)/middleWidth-(original.last-original.first)/(2*Math.PI))<1e-12);
+    assert.equal(sector.fill,original.fill);
+    assert(sector.inner>0&&sector.outer>sector.inner);
+    if(i)assert(sector.first>=growing[i-1].last-1e-12);
+  }
+  const final=orbitMorphFrame(anchor,children[0],1);
+  assert.equal(final.anchor,0);
+  assert.equal(final.children,1);
+  assert.equal(final.deeper,1);
+  assert.equal(final.labels,1);
+  assert.equal(final.band.inner,children[0].inner);
+  assert.equal(final.band.outer,children[0].outer);
+  const offset=final.band.first-ORBIT_START;
+  assert(Math.abs(offset/(2*Math.PI)-Math.round(offset/(2*Math.PI)))<1e-12);
+  const originalMid=(anchor.first+anchor.last)/2, settledMid=(final.band.first+final.band.last)/2;
+  assert(Math.abs(originalMid-settledMid)<=Math.PI,'use the closest seam, not a full turn');
 });

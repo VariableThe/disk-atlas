@@ -3,7 +3,7 @@ import { contrastInk, contrastRatio } from './color.mjs';
 
 // A sector's angle measures bytes. Depth is an actual folder level.
 const TAU = 2 * Math.PI;
-const START = -Math.PI / 2;
+export const ORBIT_START = -Math.PI / 2;
 const RING_BUDGETS = [32, 90, 126, 152, 152];
 export const ORBIT_PALETTE = ['#2561FB','#4C5D78','#3A4861','#5F6F88','#354158','#4B5870','#68778C','#465975'];
 export const PLATE = Object.freeze({ width:680, height:576, x:340, y:287, inner:83, outer:242 });
@@ -79,7 +79,7 @@ export function orbitLayout(index, folder, metric, wanted=5, accent=ORBIT_PALETT
   const width=(PLATE.outer-PLATE.inner)/levels;
   const sectors=[];
   const branches=new Map();
-  let frontier=[{id:folder,first:START,last:START+TAU,key:'root',branch:null}];
+  let frontier=[{id:folder,first:ORBIT_START,last:ORBIT_START+TAU,key:'root',branch:null}];
   for(let depth=0;depth<levels&&frontier.length;depth++){
     const next=[];
     let remaining=RING_BUDGETS[depth];
@@ -128,7 +128,7 @@ export function orbitScene(layout){
   const guide=[node('circle',{cx:x,cy:y,r:outer+10,class:'orbit-outline'}),
     node('circle',{cx:x,cy:y,r:outer+18,class:'orbit-outline orbit-dashed'})];
   for(let t=0;t<40;t++){
-    const a=START+t*TAU/40,major=t%10===0;
+    const a=ORBIT_START+t*TAU/40,major=t%10===0;
     const p=point(outer+11,a),q=point(outer+(major?22:15),a);
     guide.push(node('line',{x1:p[0],y1:p[1],x2:q[0],y2:q[1],class:major?'orbit-tick major':'orbit-tick'}));
     if(major){
@@ -158,7 +158,11 @@ export function orbitScene(layout){
     node('text',{x,y:y+35,class:'orbit-dir'},[],layout.folder===0?'Selected scope':'Go up a folder'),
   ]);
   return node('svg',{viewBox:'0 0 '+width+' '+height,role:'group','aria-labelledby':'atlas-orbit-title atlas-orbit-desc'},[
-    title,desc,node('defs',{},definitions),node('g',{'aria-hidden':'true'},guide),node('g',{},cells),hub,
+    title,desc,node('defs',{},definitions),node('g',{'aria-hidden':'true'},guide),
+    node('g',{class:'orbit-cells'},[
+      node('g',{class:'orbit-primary'},cells.filter((_,i)=>layout.sectors[i].depth===0)),
+      node('g',{class:'orbit-deeper'},cells.filter((_,i)=>layout.sectors[i].depth>0)),
+    ]),hub,
   ]);
 }
 

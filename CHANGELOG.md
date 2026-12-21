@@ -2,9 +2,12 @@
 
 ## Unreleased
 
-- Open a Rings folder by expanding the selected wedge into its child rings, with instant navigation when motion is off.
-- Add a read-only Android folder preview using the same atlas maps. It uses the system folder picker and shows only provider-reported logical sizes.
-- Restore the last successful disk map on relaunch without rescanning. The prior result is time-stamped, local, and removable from Settings; cancelled or failed scans leave it intact.
+- Android folder scanning remains a read-only source preview. No Android APK is part of the macOS release.
+
+## 0.4.6
+
+- Expand the selected Rings segment into the next folder level. Navigation stays instant when motion is off.
+- Reopen the last successful scan without scanning again. Rescan explicitly or clear the saved map in Settings. A failed or cancelled scan leaves the previous map intact.
 
 ## 0.4.5
 

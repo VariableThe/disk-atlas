@@ -600,7 +600,7 @@ dependencies = [
 
 [[package]]
 name = "disk-atlas"
-version = "0.4.5"
+version = "0.4.6"
 dependencies = [
  "disk-atlas-scanner",
  "serde",
@@ -611,7 +611,7 @@ dependencies = [
 
 [[package]]
 name = "disk-atlas-scanner"
-version = "0.4.5"
+version = "0.4.6"
 dependencies = [
  "cap-fs-ext",
  "cap-std",

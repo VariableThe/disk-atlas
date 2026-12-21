@@ -37,6 +37,12 @@ The native scanner tests reopen the bounded private cache after moving a disposa
 
 For native acceptance on macOS and Linux, scan a disposable local folder, close the app, move the folder and reopen. Confirm the dated map loads and remains viewable, and that its Rescan button reopens the native folder picker. Scan a second fixture and cancel; relaunch must still show the first result. Use Clear saved scan in Settings and verify the next startup is blank while both fixture directories remain untouched. Repeat with a remembered read-only fixture share, disconnect it before reopening, and confirm its saved map loads without access prompts. A rescan must still enforce the bookmark's existing identity checks. Forget it while offline and verify the cached map no longer reopens. Separately, an unavailable saved-scan file must report a cleanup problem without pretending that a successfully removed bookmark still exists.
 
+## Linux Debian package check
+
+The amd64 package check is separate from the existing Linux source build and macOS publisher. On Ubuntu 24.04, it builds the .deb with the pinned Tauri CLI, checks its locked version, package architecture, expected GTK/WebKit dependency metadata, bundled ELF and desktop launcher, and verifies a SHA-256 checksum. It opens the extracted app in an isolated Xvfb display with fresh application directories. This smoke check does not install the package on the runner, scan a user's disk, disable the WebKit sandbox, upload an installer, or publish anything.
+
+Run the offline verifier tests with **bash tests/linux-package-fixture.sh** on an amd64 Linux host with Node, a C compiler, dpkg-deb and readelf. They build small synthetic packages, not the actual Tauri app. The native package check also needs Rust, Linux Tauri build dependencies and Xvfb; it does not attest to AppImage or older distribution compatibility.
+
 ## Android preview
 
 - Run `cd android && ./gradlew :app:lintDebug :app:testDebugUnitTest :app:assembleDebug :app:connectedDebugAndroidTest` with Java 17 and Android SDK 35. Use an emulator or test phone, never a user's library.

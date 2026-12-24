@@ -26,6 +26,17 @@ With Node.js 22+ installed, run `npm run preview` and open the printed localhost
 
 No additional npm packages or credentials are needed for the included UI. The requested React Bits Pro Dither Wave is **not bundled**. See [the design notes](docs/design.md) for the licensed switch-in path. No Windows build is maintained.
 
+## Linux test package
+
+The [Linux package workflow](https://github.com/VariableThe/disk-atlas/actions/workflows/linux-package-check.yml)
+provides an **amd64 Debian test build** from successful runs. Sign in to GitHub,
+open a run for the source revision you want, and download its
+`Disk-Atlas-linux-amd64-test-…` artifact. Extract the ZIP and run
+`sha256sum --check SHA256SUMS`; `SOURCE_COMMIT` identifies the checkout used
+for the build. These artifacts expire after 14 days. They are verified on
+Ubuntu 24.04 and are separate from GitHub Releases. Use the source build above
+for other distributions and architectures.
+
 ## Android folder preview
 
 The Android preview shares the maps and appearance of the desktop app, but it only scans a folder you grant through Android’s system picker. Choose a subfolder under local storage (for example, a folder in Documents or Pictures). It does not accept a whole storage volume, Android app-data areas, or cloud document providers. The preview requests no storage or network permission.

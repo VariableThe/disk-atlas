@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Download the smoke-tested Ubuntu 24.04 amd64 Debian build from successful Linux workflow runs. GitHub releases are unchanged.
 - Android folder scanning remains a read-only source preview. No Android APK is part of the macOS release.
 
 ## 0.4.6

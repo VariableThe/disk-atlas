@@ -39,7 +39,7 @@ For native acceptance on macOS and Linux, scan a disposable local folder, close 
 
 ## Linux Debian package check
 
-The amd64 package check is separate from the existing Linux source build and macOS publisher. On Ubuntu 24.04, it builds the .deb with the pinned Tauri CLI, checks its locked version, package architecture, expected GTK/WebKit dependency metadata, bundled ELF and desktop launcher, and verifies a SHA-256 checksum. It opens the extracted app in an isolated Xvfb display with fresh application directories. This smoke check does not install the package on the runner, scan a user's disk, disable the WebKit sandbox, upload an installer, or publish anything.
+The amd64 package check is separate from the existing Linux source build and macOS publisher. On Ubuntu 24.04, it builds the .deb with the pinned Tauri CLI, checks its locked version, package architecture, expected GTK/WebKit dependency metadata, bundled ELF and desktop launcher, and verifies a SHA-256 checksum. It opens the extracted app in an isolated Xvfb display with fresh application directories. This smoke check does not install the package on the runner, scan a user's disk, or disable the WebKit sandbox. Only after it passes does the workflow upload the exact checked .deb, its SHA256SUMS and SOURCE_COMMIT as a 14-day Actions test artifact. It does not create or change a GitHub Release.
 
 Run the offline verifier tests with **bash tests/linux-package-fixture.sh** on an amd64 Linux host with Node, a C compiler, dpkg-deb and readelf. They build small synthetic packages, not the actual Tauri app. The native package check also needs Rust, Linux Tauri build dependencies and Xvfb; it does not attest to AppImage or older distribution compatibility.
 

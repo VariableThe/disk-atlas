@@ -40,14 +40,26 @@ jobs:
           npm exec --yes --ignore-scripts --package=@tauri-apps/cli@2.13.1 -- \
             tauri build --bundles deb --target x86_64-unknown-linux-gnu --ci -- --locked
       - name: Verify identities, checksum and extracted package startup
+        id: verify
         run: |
           set -euo pipefail
           bundle="$RUNNER_TEMP/disk-atlas-linux-target/x86_64-unknown-linux-gnu/release/bundle/deb"
           test -d "$bundle"
           mapfile -d '' -t files < <(find "$bundle" -maxdepth 1 -type f -name '*.deb' -print0)
           test "${#files[@]}" = 1
-          bash scripts/check-linux-deb.sh "${files[0]}" --smoke | tee "$RUNNER_TEMP/disk-atlas-linux-SHA256SUMS"
-          (cd "$bundle"; sha256sum --check "$RUNNER_TEMP/disk-atlas-linux-SHA256SUMS")
-          printf 'Verified amd64 Debian package from commit %s.\n\n' "$(git rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
+          artifact="$(mktemp -d "$RUNNER_TEMP/disk-atlas-linux.XXXXXX")"
+          bash scripts/check-linux-deb.sh "${files[0]}" --smoke | tee "$artifact/SHA256SUMS"
+          cp -- "${files[0]}" "$artifact/"
+          (cd "$artifact"; sha256sum --check SHA256SUMS)
+          git rev-parse HEAD > "$artifact/SOURCE_COMMIT"
+          printf 'folder=%s\n' "$artifact" >> "$GITHUB_OUTPUT"
+          printf 'Verified amd64 Debian package from commit %s.\n\n' "$(cat "$artifact/SOURCE_COMMIT")" >> "$GITHUB_STEP_SUMMARY"
           printf 'Package SHA-256: ' >> "$GITHUB_STEP_SUMMARY"
-          cat "$RUNNER_TEMP/disk-atlas-linux-SHA256SUMS" >> "$GITHUB_STEP_SUMMARY"
+          cat "$artifact/SHA256SUMS" >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload the verified Linux test package
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Disk-Atlas-linux-amd64-test-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ steps.verify.outputs.folder }}
+          if-no-files-found: error
+          retention-days: 14
